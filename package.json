@@ -1,0 +1,30 @@
+{
+  "name": "har-mcp",
+  "version": "0.1.0",
+  "description": "A professional MCP server for analyzing HAR (HTTP Archive) capture files: extract endpoints, detect GraphQL, hunt secrets, group by domain, find issues, export cURL/Postman, compare captures, and generate reports.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "har",
+    "http-archive",
+    "network-analysis",
+    "graphql",
+    "security",
+    "postman",
+    "curl"
+  ],
+  "bin": {
+    "har-mcp": "src/index.js"
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.23.8"
+  }
+}
