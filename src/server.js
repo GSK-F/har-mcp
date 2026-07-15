@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
-import { loadHar, HarError, getEntries } from "./har.js";
+import { loadHar, loadHarWithIndex, HarError, getEntries, startedDateTime, durationMs } from "./har.js";
 import {
   listRequests,
   findHeaders,
@@ -52,11 +52,12 @@ function table(headers, rows, maxCols) {
     for (const r of rows) w = Math.max(w, String(r[i] ?? "").length);
     return Math.min(w, maxCols ? maxCols[i] : 60);
   });
+  const validate = rows.every((r) => r.length === cols);
   const fmt = (cells) =>
     "| " + cells.map((c, i) => String(c ?? "").slice(0, widths[i]).padEnd(widths[i])).join(" | ") + " |";
   const sep = "| " + widths.map((w) => "-".repeat(w)).join(" | ") + " |";
-  const out = [fmt(headers), sep];
-  for (const r of rows) out.push(fmt(r));
+  const out = [validate ? fmt(headers) : "", validate ? sep : ""];
+  for (const r of rows) out.push(validate ? fmt(r) : r.join(" | "));
   return out.join("\n");
 }
 
@@ -235,7 +236,7 @@ export function createServer() {
     wrap(async ({ har_path, keyword, search_in = "all", case_sensitive = false, regex = false, limit = 50, session, protocol, mime, code }) => {
       const data = loadHar(har_path);
       const filter = session || protocol || mime || code ? { session, protocol, mime, code } : undefined;
-      const res = searchRequests(data, keyword, search_in, limit, { caseSensitive: case_sensitive, regex });
+      const res = searchRequests(data, keyword, search_in, limit, { caseSensitive: case_sensitive, regex, filter });
       if (res.error) return `Search error: ${res.error}`;
       if (!res.count) return `No matches for "${keyword}" in ${res.area}.`;
       const rows = res.matches.map((m) => [m.index, m.method, m.status, m.url, m.snippet]);
@@ -394,18 +395,6 @@ export function createServer() {
     })
   );
 
-  server.tool(
-    "to_curl",
-    "Convert a captured request (by index) into a ready-to-run curl command.",
-    {
-      har_path: z.string().describe("Path to the .har file"),
-      index: z.number().int().min(0).describe("Request index from list_requests"),
-    },
-    wrap(async ({ har_path, index }) => {
-      const data = loadHar(har_path);
-      return generateCode(data, index, "shell", "curl");
-    })
-  );
 
   server.tool(
     "export_postman",
@@ -490,8 +479,171 @@ export function createServer() {
         `- GraphQL operations: ${graphql.count}`,
         `- Potential secrets: ${secrets.count}`,
         `- Issues: ${issues.total} (errors: ${issues.issues.errors.length}, redirects: ${issues.issues.redirects.length}, CORS: ${issues.issues.cors.length})`,
+        `- Capture start: ${startedDateTime(getEntries(data)[0])}`,
+        `- Total duration: ${durationMs(getEntries(data)[getEntries(data).length - 1])}ms`,
       ];
       return lines.join("\n");
+    })
+  );
+
+  server.tool(
+    "delete_request",
+    "Remove a single request by index from the HAR file, writing a .bak backup first.",
+    {
+      har_path: z.string().describe("Path to the .har file"),
+      index: z.number().int().min(0).describe("Request index from list_requests"),
+    },
+    wrap(async ({ har_path, index }) => {
+      return JSON.stringify(deleteRequest(har_path, index), null, 2);
+    })
+  );
+
+  server.tool(
+    "timeline",
+    "Show a chronological timeline of requests with relative timings. Supports optional mermaid Gantt chart output.",
+    {
+      har_path: z.string().describe("Path to the .har file"),
+      host: z.string().optional().describe("Filter by host"),
+      limit: z.number().int().min(1).max(500).optional().describe("Max rows (default 50)"),
+      mermaid: z.boolean().optional().describe("Return mermaid Gantt chart instead of table (default false)"),
+    },
+    wrap(async ({ har_path, host, limit = 50, mermaid = false }) => {
+      const data = loadHar(har_path);
+      const res = timeline(data, { host, limit, mermaid });
+      if (res.format === "mermaid") return res.chart;
+      return res.text;
+    })
+  );
+
+  server.tool(
+    "dependency_tree",
+    "Build a best-effort dependency tree from Referer headers (heuristic only; HAR has no explicit causality).",
+    {
+      har_path: z.string().describe("Path to the .har file"),
+      host: z.string().optional().describe("Filter by host"),
+    },
+    wrap(async ({ har_path, host }) => {
+      const data = loadHar(har_path);
+      const res = dependencyTree(data, host);
+      return (
+        `Dependency tree (roots: ${res.roots}, total: ${res.total})\n\n` +
+        `${res.note}\n\n` +
+        (res.tree || "(no requests)")
+      );
+    })
+  );
+
+  server.tool(
+    "analyze_graphql",
+    "Analyze GraphQL operations by type: queries, mutations, subscriptions.",
+    { har_path: z.string().describe("Path to the .har file") },
+    wrap(async ({ har_path }) => {
+      const data = loadHar(har_path);
+      const res = analyzeGraphQL(data);
+      const lines = [
+        `GraphQL analysis: ${res.total} operation(s)`,
+        "",
+        `- Queries: ${res.queries.length}`,
+        `- Mutations: ${res.mutations.length}`,
+        `- Subscriptions: ${res.subscriptions.length}`,
+        `- Unknown: ${res.unknown.length}`,
+        "",
+      ];
+      const push = (title, arr) => {
+        if (!arr.length) return;
+        lines.push(`### ${title}`);
+        for (const item of arr.slice(0, 30)) lines.push(`- ${item.name} (${item.count})`);
+        lines.push("");
+      };
+      push("Queries", res.queries);
+      push("Mutations", res.mutations);
+      push("Subscriptions", res.subscriptions);
+      push("Unknown", res.unknown);
+      return lines.join("\n");
+    })
+  );
+
+  server.tool(
+    "generate_openapi",
+    "Generate a basic OpenAPI 3.1.0 spec from the HAR's API endpoints.",
+    { har_path: z.string().describe("Path to the .har file") },
+    wrap(async ({ har_path }) => {
+      const data = loadHar(har_path);
+      return JSON.stringify(generateOpenApi(data), null, 2);
+    })
+  );
+
+  server.tool(
+    "describe_har",
+    "Generate a natural-language description of the HAR file contents.",
+    { har_path: z.string().describe("Path to the .har file") },
+    wrap(async ({ har_path }) => {
+      const data = loadHar(har_path);
+      return describeHar(data);
+    })
+  );
+
+  server.tool(
+    "workspace",
+    "Return metadata about the loaded HAR file: entry count, hosts, domains, GraphQL/WebSocket/SSE presence, start time, and total duration.",
+    { har_path: z.string().describe("Path to the .har file") },
+    wrap(async ({ har_path }) => {
+      const { index } = loadHarWithIndex(har_path);
+      return JSON.stringify(index, null, 2);
+    })
+  );
+
+  server.tool(
+    "recommend_tool",
+    "Suggest tools based on a natural-language goal. Helps agents choose the right workflow.",
+    {
+      goal: z.string().describe("Natural language goal (e.g. 'find leaked credentials', 'reverse engineer API')"),
+    },
+    wrap(async ({ goal }) => {
+      const g = String(goal).toLowerCase();
+      const rules = [
+        { keywords: ["secret", "credential", "leak", "token", "jwt", "bearer", "api key", "aws", "stripe", "github"], tools: ["find_secrets", "find_headers", "find_cookies"], reason: "Inspect common locations where credentials appear." },
+        { keywords: ["graphql", "gql", "operation", "mutation", "query"], tools: ["detect_graphql", "analyze_graphql"], reason: "Detect and analyze GraphQL traffic." },
+        { keywords: ["api", "endpoint", "surface", "document", "reverse engineer"], tools: ["extract_endpoints", "analyze_api", "group_by_domain"], reason: "Discover and map API endpoints." },
+        { keywords: ["openapi", "swagger", "spec"], tools: ["generate_openapi"], reason: "Export an OpenAPI spec." },
+        { keywords: ["postman", "collection", "export"], tools: ["export_postman"], reason: "Export to Postman format." },
+        { keywords: ["curl", "replay", "reproduce"], tools: ["generate_code"], reason: "Replay requests as code." },
+        { keywords: ["timeline", "sequence", "gantt", "order"], tools: ["timeline"], reason: "Visualize request order and timings." },
+        { keywords: ["dependency", "referer", "parent", "child"], tools: ["dependency_tree"], reason: "Inspect request dependencies from Referer headers." },
+        { keywords: ["clean", "remove", "delete", "filter", "static"], tools: ["group_by_host", "delete_host_requests"], reason: "Identify and optionally remove unwanted hosts." },
+        { keywords: ["security", "issue", "error", "redirect", "cors", "cache", "mixed content", "header"], tools: ["detect_issues", "find_headers"], reason: "Audit HTTP issues and headers." },
+        { keywords: ["duplicate", "dedup", "noise"], tools: ["find_duplicates"], reason: "Find duplicate requests." },
+        { keywords: ["compare", "diff", "before", "after", "changed"], tools: ["compare_har"], reason: "Compare two captures." },
+        { keywords: ["report", "summary", "overview", "describe"], tools: ["har_summary", "describe_har", "generate_report"], reason: "Get a high-level overview." },
+      ];
+
+      const matched = rules.filter((r) => r.keywords.some((k) => g.includes(k)));
+      if (!matched.length) {
+        return JSON.stringify(
+          {
+            goal,
+            recommendation: ["har_summary"],
+            reason: "Start with a summary to understand the capture, then narrow down with specific tools.",
+          },
+          null,
+          2
+        );
+      }
+
+      const recommendation = matched.flatMap((r) => r.tools);
+      const unique = [...new Set(recommendation)];
+      const reasons = matched.map((r) => r.reason);
+
+      return JSON.stringify(
+        {
+          goal,
+          recommendation: unique,
+          reason: reasons[0],
+          alternatives: reasons.slice(1),
+        },
+        null,
+        2
+      );
     })
   );
 

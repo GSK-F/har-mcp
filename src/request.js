@@ -292,3 +292,7 @@ export function summaryOf(entry, index) {
     size: responseSize(entry),
   };
 }
+
+export function summaryList(data) {
+  return getEntries(data).map((e, i) => summaryOf(e, i));
+}

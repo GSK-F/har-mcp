@@ -15,10 +15,10 @@ import {
   durationMs,
   requestCookies,
   responseCookies,
-  startedDateTime,
   loadHar,
   saveHar,
   backupPath,
+  clearHarCache,
 } from "./har.js";
 import {
   hostPort,
@@ -145,10 +145,10 @@ const SECRET_PATTERNS = [
   { name: "GitHub Token", re: /\b(gh[pousr]_[0-9A-Za-z]{36,})\b/g },
   { name: "Slack Token", re: /\b(xox[baprs]-[0-9A-Za-z-]{10,})\b/g },
   { name: "Private Key", re: /-----BEGIN (?:RSA|EC|OPENSSH|PGP)? ?PRIVATE KEY-----/g },
-  { name: "OAuth/Access Token", re: /(?:oauth|access)[_-]?token\s*[:=]\s*['"]?([A-Za-z0-9._\-]{12,})/gi, group: 1 },
-  { name: "CSRF Token", re: /csrf[_-]?token\s*[:=]\s*['"]?([A-Za-z0-9._\-]{8,})/gi, group: 1 },
-  { name: "API Key", re: /(?:api[_-]?key|client[_-]?secret|x[-_]?auth[-_]?token)\s*[:=]\s*['"]?([A-Za-z0-9._\-]{12,})/gi, group: 1 },
-  { name: "Generic Secret", re: /(?:secret|token|password|passwd)\s*[:=]\s*['"]?([A-Za-z0-9._\-]{12,})/gi, group: 1 },
+  { name: "OAuth/Access Token", re: /(?:oauth|access)[_-]?token\s*[:=]\s*['"]?([A-Za-z0-9._-]{12,})/gi, group: 1 },
+  { name: "CSRF Token", re: /csrf[_-]?token\s*[:=]\s*['"]?([A-Za-z0-9._-]{8,})/gi, group: 1 },
+  { name: "API Key", re: /(?:api[_-]?key|client[_-]?secret|x[-_]?auth[-_]?token)\s*[:=]\s*['"]?([A-Za-z0-9._-]{12,})/gi, group: 1 },
+  { name: "Generic Secret", re: /(?:secret|token|password|passwd)\s*[:=]\s*['"]?([A-Za-z0-9._-]{12,})/gi, group: 1 },
 ];
 
 const SENSITIVE_HEADER = /^(authorization|proxy-authorization|x-api-key|x-access-token|x-auth-token|x-csrf-token|x-xsrf-token|csrf-token|cookie|set-cookie)$/i;
@@ -562,6 +562,7 @@ export function deleteHostRequests(harPath, host) {
   saveHar(bak, data);
   data.log.entries = kept;
   saveHar(harPath, data);
+  clearHarCache();
   return { removed, kept: kept.length, backup: bak, message: `Removed ${removed} request(s); backup saved to ${bak}.` };
 }
 
@@ -589,6 +590,7 @@ export function deleteRequest(harPath, index) {
   saveHar(bak, data);
   data.log.entries = entries.filter((_, i) => i !== index);
   saveHar(harPath, data);
+  clearHarCache();
   return {
     removed: 1,
     kept: entries.length - 1,

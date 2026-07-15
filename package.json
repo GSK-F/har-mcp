@@ -1,30 +1,58 @@
 {
   "name": "har-mcp",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "A professional MCP server for analyzing HAR (HTTP Archive) capture files: extract endpoints, detect GraphQL, hunt secrets, group by domain, find issues, export cURL/Postman, compare captures, and generate reports.",
   "type": "module",
   "license": "MIT",
   "keywords": [
     "mcp",
+    "model-context-protocol",
     "har",
     "http-archive",
     "network-analysis",
+    "api",
+    "http",
+    "rest",
     "graphql",
     "security",
     "postman",
     "curl"
   ],
+  "homepage": "https://github.com/GSK-F/har-mcp#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GSK-F/har-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/GSK-F/har-mcp/issues"
+  },
   "bin": {
     "har-mcp": "src/index.js"
   },
   "files": [
-    "src"
+    "src",
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=18"
   },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "lint": "node ./node_modules/eslint/bin/eslint.js .",
+    "test": "node --test",
+    "verify": "node --check src/index.js && node --test",
+    "check": "npm run lint && npm run verify"
+  },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
     "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.7.0",
+    "globals": "^17.7.0"
   }
 }

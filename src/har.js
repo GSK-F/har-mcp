@@ -1,5 +1,54 @@
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { URL } from "node:url";
+
+const HAR_CACHE_DIR = path.join(os.homedir(), ".cache", "har");
+const BACKUP_DIR = path.join(HAR_CACHE_DIR, "backups");
+const REPORTS_DIR = path.join(HAR_CACHE_DIR, "reports");
+const INDEX_PATH = path.join(HAR_CACHE_DIR, "index.json");
+
+let cacheDirsEnsured = false;
+
+function ensureCacheDirs() {
+  if (cacheDirsEnsured) return;
+  for (const dir of [BACKUP_DIR, REPORTS_DIR]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  cacheDirsEnsured = true;
+}
+
+const harCache = new Map();
+let indexCache = null;
+
+function loadIndex() {
+  if (indexCache !== null) return indexCache;
+  try {
+    if (fs.existsSync(INDEX_PATH)) {
+      indexCache = JSON.parse(fs.readFileSync(INDEX_PATH, "utf-8"));
+    } else {
+      indexCache = {};
+    }
+  } catch {
+    indexCache = {};
+  }
+  return indexCache;
+}
+
+function saveIndex() {
+  ensureCacheDirs();
+  try {
+    fs.writeFileSync(INDEX_PATH, JSON.stringify(indexCache, null, 2), "utf-8");
+  } catch {
+    // ignore index write errors
+  }
+}
+
+export function getCacheDir(sub) {
+  ensureCacheDirs();
+  const dir = sub === "backups" ? BACKUP_DIR : sub === "reports" ? REPORTS_DIR : HAR_CACHE_DIR;
+  return dir;
+}
 
 export class HarError extends Error {
   constructor(message) {
@@ -8,11 +57,19 @@ export class HarError extends Error {
   }
 }
 
+export function clearHarCache() {
+  harCache.clear();
+}
+
 export function loadHar(path) {
+  const stat = fs.statSync(path);
+  const key = `${path}:${stat.size}:${stat.mtimeMs}`;
+  const cached = harCache.get(key);
+  if (cached) return cached;
+
   if (!fs.existsSync(path)) {
     throw new HarError(`HAR file not found: ${path}`);
   }
-  const stat = fs.statSync(path);
   if (stat.size === 0) {
     throw new HarError(`HAR file is empty: ${path}`);
   }
@@ -25,11 +82,93 @@ export function loadHar(path) {
   if (!data || typeof data !== "object" || !data.log) {
     throw new HarError("Not a valid HAR file (missing top-level 'log' object)");
   }
+  harCache.set(key, data);
   return data;
 }
 
-export function backupPath(path) {
-  return `${path}.bak`;
+function schemeOf(url) {
+  try {
+    return new URL(url).protocol.replace(":", "");
+  } catch {
+    return "";
+  }
+}
+
+function isWebSocket(entry) {
+  const up = (getHeaderValue(entry, "request", "upgrade") || "").toLowerCase();
+  if (up.includes("websocket")) return true;
+  const s = schemeOf(urlOf(entry));
+  return s === "ws" || s === "wss";
+}
+
+function isSse(entry) {
+  return (getHeaderValue(entry, "response", "content-type") || "").toLowerCase().includes("text/event-stream");
+}
+
+export function loadHarWithIndex(filePath) {
+  const data = loadHar(filePath);
+  const stat = fs.statSync(filePath);
+  const idx = loadIndex();
+  const entry = idx[filePath];
+  const fresh = entry && entry.size === stat.size && entry.mtimeMs === stat.mtimeMs;
+  if (!fresh) {
+    const entries = getEntries(data);
+    let ws = 0,
+      sse = 0,
+      totalDuration = 0,
+      firstStart = null;
+    const domainSet = new Set();
+    const hostSet = new Set();
+    let gql;
+    for (const e of entries) {
+      if (isWebSocket(e)) ws += 1;
+      if (isSse(e)) sse += 1;
+      totalDuration += durationMs(e);
+      const sd = startedDateTime(e);
+      if (sd && (!firstStart || sd < firstStart)) firstStart = sd;
+      try {
+        domainSet.add(new URL(urlOf(e)).host);
+      } catch { /* ignore */ }
+      try {
+        hostSet.add(new URL(urlOf(e)).host);
+      } catch { /* ignore */ }
+    }
+    const gqlOps = detectGraphQLBasic(entries);
+    gql = gqlOps.length;
+    idx[filePath] = {
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+      entries: entries.length,
+      hosts: hostSet.size,
+      domains: [...domainSet],
+      hasGraphQL: gql > 0,
+      hasWebSocket: ws > 0,
+      hasSSE: sse > 0,
+      startedDateTime: firstStart || null,
+      durationMs: Math.round(totalDuration),
+      graphqlCount: gql,
+    };
+    saveIndex();
+  }
+  return { data, index: idx[filePath] };
+}
+
+function detectGraphQLBasic(entries) {
+  const ops = [];
+  for (const e of entries) {
+    const url = urlOf(e);
+    const ct = getHeaderValue(e, "request", "content-type") || "";
+    if (url.includes("graphql") || ct.toLowerCase().includes("graphql")) {
+      ops.push(e);
+    }
+  }
+  return ops;
+}
+
+export function backupPath(filePath) {
+  ensureCacheDirs();
+  const base = path.basename(filePath);
+  return path.join(BACKUP_DIR, `${base}.bak`);
 }
 
 export function saveHar(path, data) {
@@ -59,7 +198,7 @@ function headerValues(headers, name) {
   return out;
 }
 
-function headersMap(headers) {
+function _headersMap(headers) {
   const out = {};
   if (!Array.isArray(headers)) return out;
   for (const h of headers) {
@@ -68,6 +207,11 @@ function headersMap(headers) {
     (out[name] = out[name] || []).push(h?.value);
   }
   return out;
+}
+
+export function getAllHeaders(entry, side) {
+  const headers = side === "response" ? entry?.response?.headers : entry?.request?.headers;
+  return _headersMap(headers);
 }
 
 export function requestCookies(entry) {

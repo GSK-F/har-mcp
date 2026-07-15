@@ -94,9 +94,7 @@ function headerLines(ctx, fn) {
 
 function curlSnippet(ctx) {
   const parts = [`curl -X ${ctx.method} ${shellQuote(ctx.url)}`];
-  for (const [n, v] of Object.entries(ctx.headers)) {
-    parts.push(`-H ${shellQuote(`${n}: ${v}`)}`);
-  }
+  parts.push(...headerLines(ctx, (n, v) => `-H ${shellQuote(`${n}: ${v}`)}`));
   if (ctx.hasBody) {
     if (ctx.isBinary) parts.push(`--data-binary ${shellQuote("@" + BINARY_PATH)}`);
     else parts.push(`--data-raw ${shellQuote(ctx.bodyText)}`);
@@ -1377,6 +1375,14 @@ function pythonHttpClientMultipart(ctx) {
 
 function multipartCode(ctx, lang, fw) {
   switch (`${lang}:${fw}`) {
+    case "php:curl":
+      return phpCurlMultipart(ctx);
+    case "php:guzzle":
+      return phpGuzzleMultipart(ctx);
+    case "python:requests":
+      return pythonRequestsMultipart(ctx);
+    case "python:httpclient":
+      return pythonHttpClientMultipart(ctx);
     case "shell:curl":
       return curlMultipart(ctx);
     case "c:libcurl":
@@ -1417,15 +1423,7 @@ function multipartCode(ctx, lang, fw) {
       return nodeRequestMultipart(ctx);
     case "nodejs:unirest":
       return nodeUnirestMultipart(ctx);
-    case "php:curl":
-      return phpCurlMultipart(ctx);
-    case "php:guzzle":
-      return phpGuzzleMultipart(ctx);
-    case "python:requests":
-      return pythonRequestsMultipart(ctx);
-    case "python:httpclient":
-      return pythonHttpClientMultipart(ctx);
     default:
-      throw new Error(`Unsupported combination: ${language}/${framework}`);
+      throw new Error(`Unsupported combination: ${lang}/${fw}`);
   }
 }

@@ -1,5 +1,5 @@
-import { extractEndpoints, findSecrets, findCookies, detectIssues, extractJsonStructure } from "./analyze.js";
-import { getEntries, urlOf, methodOf, statusOf, domainOf, pathOf, responseBody, requestHeaders, responseHeaders } from "./har.js";
+import { extractEndpoints, findSecrets, findCookies, extractJsonStructure } from "./analyze.js";
+import { getEntries, urlOf, methodOf, domainOf, pathOf, responseBody, requestHeaders, responseHeaders } from "./har.js";
 
 function endpointMap(data) {
   const { allEndpoints } = extractEndpoints(data);
@@ -10,7 +10,7 @@ function endpointMap(data) {
   return map;
 }
 
-function signatureOf(entry) {
+function _signatureOf(entry) {
   return `${methodOf(entry)} ${domainOf(urlOf(entry))} ${pathOf(urlOf(entry))}`;
 }
 
@@ -60,12 +60,12 @@ export function compareHar(dataA, dataB) {
 
   for (const [key, b] of bMap) {
     if (!aMap.has(key)) {
-      added.push({ method: b.method, domain: b.domain, path: b.path, count: b.count, statuses: b.statuses });
+      added.push({ method: b.method, domain: b.domain, path: b.path, count: b.count, statuses: b.statuses, signature: _signatureOf(sampleEntry(dataB, key)) });
     }
   }
   for (const [key, a] of aMap) {
     if (!bMap.has(key)) {
-      removed.push({ method: a.method, domain: a.domain, path: a.path, count: a.count, statuses: a.statuses });
+      removed.push({ method: a.method, domain: a.domain, path: a.path, count: a.count, statuses: a.statuses, signature: _signatureOf(sampleEntry(dataA, key)) });
     }
   }
   for (const [key, a] of aMap) {
@@ -91,6 +91,7 @@ export function compareHar(dataA, dataB) {
         after: { count: b.count, errorStatuses: bErr },
         responseChanged,
         headersChanged,
+        signature: _signatureOf(aEntry),
       });
     }
   }

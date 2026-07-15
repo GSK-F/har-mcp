@@ -46,8 +46,6 @@ export function generateCode(data, index, language = "python", framework = "requ
   const reqJson = parseJson(postBody(entry));
   const reqText = postBody(entry);
 
-  if (lang === "curl") return toCurl(data, index);
-
   if (lang === "python") {
     const useFw = fw === "httpx" ? "httpx" : "requests";
     const lines = [];
@@ -149,6 +147,7 @@ export function exportPostman(data) {
     const query = queryParams(url).map((q) => ({ key: q.name, value: q.value }));
     const header = requestHeaders(entry).map((h) => ({ key: h.name, value: h.value }));
     const body = postBody(entry);
+    const resBody = responseBody(entry);
     const item = {
       name: `${methodOf(entry)} ${u.pathname}`,
       request: {
@@ -163,6 +162,7 @@ export function exportPostman(data) {
         },
         body: body != null ? { mode: "raw", raw: body } : undefined,
       },
+      response: resBody != null ? [{ body: resBody }] : undefined,
     };
     if (!folders.has(domain)) folders.set(domain, []);
     folders.get(domain).push(item);
@@ -268,6 +268,17 @@ function renderMarkdown(c) {
   lines.push(`- Large responses (>1MB): ${c.issues.issues.largeResponses.length}`);
   lines.push(`- Slow requests (>1s): ${c.issues.issues.slowRequests.length}`);
   lines.push("");
+
+  lines.push("## Quick Replay");
+  lines.push("");
+  const firstEndpoint = c.endpoints.apiEndpoints[0];
+  if (firstEndpoint) {
+    const sampleUrl = `https://${firstEndpoint.domain}${firstEndpoint.path}`;
+    lines.push("```bash");
+    lines.push(shellQuote(`curl -X ${firstEndpoint.method} ${sampleUrl}`));
+    lines.push("```");
+    lines.push("");
+  }
 
   return lines.join("\n");
 }
