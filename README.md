@@ -158,7 +158,7 @@ Found 1 potential secret(s) (values masked)
 
 ### timeline (mermaid)
 
-
+```
 gantt
     title Request Timeline
     dateFormat X
@@ -166,7 +166,7 @@ gantt
     Login :0, 120
     section API
     GetUser :150, 300
-
+```
 ## Performance
 
 - **In-memory cache** — HAR files cached by `path + size + mtimeMs` key.
