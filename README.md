@@ -136,7 +136,7 @@ The server is designed for language models:
 
 ### detect_graphql
 
-```
+
 Detected 3 GraphQL operation(s)
 
 | Operation | Type | Method | Status | Errors |
@@ -144,21 +144,21 @@ Detected 3 GraphQL operation(s)
 | Login | query | POST | 200 | 0 |
 | RefreshToken | mutation | POST | 200 | 0 |
 | Me | query | POST | 200 | 0 |
-```
+
 
 ### find_secrets
 
-```
+
 Found 1 potential secret(s) (values masked)
 
 | Type | Where | Location | Value |
 |------|-------|----------|-------|
 | bearer | authorization | https://api.example.com | eyJhbG... |
-```
+
 
 ### timeline (mermaid)
 
-````
+
 gantt
     title Request Timeline
     dateFormat X
@@ -166,7 +166,6 @@ gantt
     Login :0, 120
     section API
     GetUser :150, 300
-````
 
 ## Performance
 
