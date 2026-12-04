@@ -1144,11 +1144,12 @@ function jsAxiosMultipart(ctx, target) {
 
 function jsFetchMultipart(ctx, target) {
   const lines = [];
-  if (target === "nodejs") lines.push("// Node.js 18+ global fetch");
+  if (target === "nodejs") lines.push("const fs = require('fs');");
   lines.push("const form = new FormData();");
   for (const f of ctx.fields) {
     if (f.fileName) {
-      lines.push(`form.append(${JSON.stringify(f.name)}, ${JSON.stringify(f.fileName)}, ${JSON.stringify(basename(f.fileName))});`);
+      if (target === "nodejs") lines.push(`form.append(${JSON.stringify(f.name)}, new Blob([fs.readFileSync(${JSON.stringify(f.fileName)})], { type: ${JSON.stringify(f.contentType || "application/octet-stream")} }), ${JSON.stringify(basename(f.fileName))});`);
+      else lines.push(`form.append(${JSON.stringify(f.name)}, document.querySelector("input[type=file]").files[0], ${JSON.stringify(basename(f.fileName))});`);
     } else {
       lines.push(`form.append(${JSON.stringify(f.name)}, ${JSON.stringify(f.value)});`);
     }
@@ -1157,7 +1158,7 @@ function jsFetchMultipart(ctx, target) {
   lines.push(`const url = ${JSON.stringify(ctx.url)};`);
   lines.push("const options = {");
   lines.push(`  method: ${JSON.stringify(ctx.method)},`);
-  lines.push(`  headers: ${JSON.stringify(mpHeadersObj(ctx), null, 2).replace(/\n/g, "\n  ")},`);
+  lines.push(`  headers: ${JSON.stringify(Object.fromEntries(Object.entries(mpHeadersObj(ctx)).filter(([name]) => name.toLowerCase() !== "content-type")), null, 2).replace(/\n/g, "\n  ")},`);
   lines.push("  body: form");
   lines.push("};");
   lines.push("");
