@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { URL } from "node:url";
 
 const HAR_CACHE_DIR = path.join(os.homedir(), ".cache", "har");
@@ -35,13 +36,26 @@ function loadIndex() {
   return indexCache;
 }
 
+function writeAtomic(filePath, content) {
+  const directory = path.dirname(filePath);
+  fs.mkdirSync(directory, { recursive: true });
+  const temporaryPath = path.join(directory, "." + path.basename(filePath) + "." + process.pid + "." + randomUUID() + ".tmp");
+  try {
+    fs.writeFileSync(temporaryPath, content, { encoding: "utf-8", flag: "wx", mode: 0o600 });
+    fs.renameSync(temporaryPath, filePath);
+  } catch (error) {
+    try {
+      fs.rmSync(temporaryPath, { force: true });
+    } catch {}
+    throw error;
+  }
+}
+
 function saveIndex() {
   ensureCacheDirs();
   try {
-    fs.writeFileSync(INDEX_PATH, JSON.stringify(indexCache, null, 2), "utf-8");
-  } catch {
-    // ignore index write errors
-  }
+    writeAtomic(INDEX_PATH, JSON.stringify(indexCache, null, 2));
+  } catch {}
 }
 
 export function getCacheDir(sub) {
@@ -61,29 +75,57 @@ export function clearHarCache() {
   harCache.clear();
 }
 
-export function loadHar(path) {
-  const stat = fs.statSync(path);
-  const key = `${path}:${stat.size}:${stat.mtimeMs}`;
+export function loadHar(filePath) {
+  if (typeof filePath !== "string" || !filePath.trim()) {
+    throw new HarError("HAR file path is required");
+  }
+  const resolvedPath = path.resolve(filePath);
+  let stat;
+  try {
+    stat = fs.statSync(resolvedPath);
+  } catch {
+    throw new HarError("HAR file not found: " + resolvedPath);
+  }
+  if (!stat.isFile()) throw new HarError("HAR path is not a file: " + resolvedPath);
+  if (stat.size === 0) throw new HarError("HAR file is empty: " + resolvedPath);
+
+  const key = resolvedPath + ":" + stat.size + ":" + stat.mtimeMs;
+  for (const cachedKey of harCache.keys()) {
+    if (cachedKey.startsWith(resolvedPath + ":") && cachedKey !== key) harCache.delete(cachedKey);
+  }
   const cached = harCache.get(key);
   if (cached) return cached;
 
-  if (!fs.existsSync(path)) {
-    throw new HarError(`HAR file not found: ${path}`);
-  }
-  if (stat.size === 0) {
-    throw new HarError(`HAR file is empty: ${path}`);
-  }
   let data;
   try {
-    data = JSON.parse(fs.readFileSync(path, "utf-8"));
-  } catch (err) {
-    throw new HarError(`Invalid JSON in HAR file: ${err.message}`);
+    data = JSON.parse(fs.readFileSync(resolvedPath, "utf-8"));
+  } catch (error) {
+    throw new HarError("Invalid JSON in HAR file: " + error.message);
   }
-  if (!data || typeof data !== "object" || !data.log) {
+  if (!data || typeof data !== "object" || !data.log || typeof data.log !== "object") {
     throw new HarError("Not a valid HAR file (missing top-level 'log' object)");
+  }
+  if (data.log.entries != null && !Array.isArray(data.log.entries)) {
+    throw new HarError("Invalid HAR file: log.entries must be an array");
   }
   harCache.set(key, data);
   return data;
+}
+
+export function assertWritableHarPath(filePath) {
+  if (typeof filePath !== "string" || !filePath.trim()) {
+    throw new HarError("HAR file path is required");
+  }
+  const resolvedPath = path.resolve(filePath);
+  let stat;
+  try {
+    stat = fs.lstatSync(resolvedPath);
+  } catch {
+    throw new HarError("HAR file not found: " + resolvedPath);
+  }
+  if (stat.isSymbolicLink()) throw new HarError("Refusing to modify a symbolic link");
+  if (!stat.isFile()) throw new HarError("HAR path must reference a regular file");
+  return fs.realpathSync(resolvedPath);
 }
 
 function schemeOf(url) {
@@ -168,15 +210,22 @@ function detectGraphQLBasic(entries) {
 export function backupPath(filePath) {
   ensureCacheDirs();
   const base = path.basename(filePath);
-  return path.join(BACKUP_DIR, `${base}.bak`);
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  return path.join(BACKUP_DIR, base + "." + stamp + "." + randomUUID() + ".bak");
 }
 
-export function saveHar(path, data) {
-  fs.writeFileSync(path, JSON.stringify(data, null, 2), "utf-8");
+export function saveHar(filePath, data) {
+  const target = path.resolve(filePath);
+  try {
+    if (fs.lstatSync(target).isSymbolicLink()) throw new HarError("Refusing to overwrite a symbolic link");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  writeAtomic(target, JSON.stringify(data, null, 2));
 }
 
 export function getEntries(data) {
-  return (data?.log?.entries || []).filter(Boolean);
+  return Array.isArray(data?.log?.entries) ? data.log.entries : [];
 }
 
 function headerValue(headers, name) {
