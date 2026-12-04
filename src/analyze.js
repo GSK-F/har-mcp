@@ -600,10 +600,10 @@ export function deleteHostRequests(harPath, host) {
   if (removed === 0) {
     return { removed: 0, kept: entries.length, backup: null, message: "No matching host found; file not modified." };
   }
-  const bak = backupPath(harPath);
+  const bak = backupPath(writablePath);
   saveHar(bak, data);
   data.log.entries = kept;
-  saveHar(harPath, data);
+  saveHar(writablePath, data);
   clearHarCache();
   return { removed, kept: kept.length, backup: bak, message: `Removed ${removed} request(s); backup saved to ${bak}.` };
 }
@@ -630,10 +630,10 @@ export function deleteRequest(harPath, index) {
     return { removed: 0, kept: entries.length, backup: null, message: `Index ${index} out of range (0..${entries.length - 1}).` };
   }
   const removedEntry = entries[index];
-  const bak = backupPath(harPath);
+  const bak = backupPath(writablePath);
   saveHar(bak, data);
   data.log.entries = entries.filter((_, i) => i !== index);
-  saveHar(harPath, data);
+  saveHar(writablePath, data);
   clearHarCache();
   return {
     removed: 1,
