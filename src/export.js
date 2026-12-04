@@ -135,7 +135,7 @@ function shellQuote(value) {
 }
 
 export function exportPostman(data) {
-  const entries = getEntries(data);
+  const entries = getEntries(data).filter(Boolean);
   const folders = new Map();
   const items = [];
 
@@ -194,7 +194,7 @@ export function generateReport(data, format = "markdown") {
   const secrets = findSecrets(data);
   const domains = groupByDomain(data);
   const issues = detectIssues(data);
-  const total = getEntries(data).length;
+  const total = getEntries(data).filter(Boolean).length;
 
   if (format === "html") {
     return renderHtml({ total, endpoints, graphql, secrets, domains, issues });
