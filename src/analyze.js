@@ -375,11 +375,13 @@ export function findHeaders(data, name) {
   const target = String(name).toLowerCase();
   const matches = [];
   getEntries(data).forEach((entry, i) => {
-    for (const h of [...requestHeaders(entry), ...responseHeaders(entry)]) {
+    if (!entry) return;
+    const requests = requestHeaders(entry);
+    for (const h of [...requests, ...responseHeaders(entry)]) {
       if (String(h.name || "").toLowerCase() === target) {
         matches.push({
           index: i,
-          side: requestHeaders(entry).includes(h) ? "request" : "response",
+          side: requests.includes(h) ? "request" : "response",
           name: h.name,
           value: h.value,
           url: urlOf(entry),
@@ -393,11 +395,13 @@ export function findHeaders(data, name) {
 export function findCookies(data, name) {
   const matches = [];
   getEntries(data).forEach((entry, i) => {
-    for (const c of [...requestCookies(entry), ...responseCookies(entry)]) {
+    if (!entry) return;
+    const requests = requestCookies(entry);
+    for (const c of [...requests, ...responseCookies(entry)]) {
       if (!name || String(c.name || "").toLowerCase() === String(name).toLowerCase()) {
         matches.push({
           index: i,
-          side: requestCookies(entry).includes(c) ? "request" : "response",
+          side: requests.includes(c) ? "request" : "response",
           name: c.name,
           value: c.value,
           domain: c.domain || domainOf(urlOf(entry)),
