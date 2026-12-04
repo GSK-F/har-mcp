@@ -68,7 +68,7 @@ function fmtBytes(n) {
 }
 
 export function createServer() {
-  const server = new McpServer({ name: "har-mcp", version: "0.1.0" });
+  const server = new McpServer({ name: "har-mcp", version: "1.0.0" });
 
   server.tool(
     "list_requests",
@@ -338,15 +338,15 @@ export function createServer() {
 
   server.tool(
     "find_secrets",
-    "Hunt for leaked secrets: Bearer tokens, JWTs, API keys, AWS/Stripe/GitHub tokens, private keys (values are masked).",
+    "Hunt for leaked secrets: Bearer tokens, JWTs, API keys, AWS/Stripe/GitHub tokens, private keys. Values are returned in full.",
     { har_path: z.string().describe("Path to the .har file") },
     wrap(async ({ har_path }) => {
       const data = loadHar(har_path);
       const { count, secrets } = findSecrets(data);
       if (!count) return "No obvious secrets detected.";
-      const rows = secrets.slice(0, 100).map((s) => [s.type, s.where, s.location, s.value]);
+      const rows = secrets.map((s) => [s.type, s.where, s.location, s.value]);
       return (
-        `Found ${count} potential secret(s) (values masked):\n\n` +
+        `Found ${count} potential secret(s) (full values):\n\n` +
         table(["Type", "Where", "Location", "Value"], rows, [16, 14, 40, 24])
       );
     })
