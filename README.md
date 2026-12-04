@@ -154,11 +154,17 @@ Detected 3 GraphQL operation(s)
 ### find_secrets
 
 
-Found 1 potential secret(s) (values masked)
-
-| Type | Where | Location | Value |
-|------|-------|----------|-------|
-| bearer | authorization | https://api.example.com | eyJhbG... |
+{
+  "count": 1,
+  "secrets": [
+    {
+      "type": "Bearer Token",
+      "where": "request-header",
+      "location": "#42 GET https://api.example.com",
+      "value": "captured-token-value"
+    }
+  ]
+}
 
 
 ### timeline (mermaid)
