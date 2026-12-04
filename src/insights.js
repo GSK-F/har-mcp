@@ -152,6 +152,7 @@ export function generateOpenApi(data) {
   const entries = getEntries(data);
   const operations = new Map();
   const servers = new Map();
+  const idSegment = /^(?:0|[1-9]\\d*)$|^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$|^(?:[0-9a-f]{16,})$/i;
   for (const entry of entries) {
     let url;
     try {
@@ -179,7 +180,6 @@ export function generateOpenApi(data) {
     const statuses = new Map();
     const queryParamsByName = new Map();
     let requestSample;
-    let responseSample;
     let requestContentType;
     let hasAuth = false;
     for (const entry of samples) {
@@ -194,8 +194,6 @@ export function generateOpenApi(data) {
         requestSample = safeJson(body);
         requestContentType = getHeaderValue(entry, "request", "content-type") || "text/plain";
       }
-      const response = responseBody(entry);
-      if (response != null && responseSample === undefined) responseSample = safeJson(response);
       if (requestHeaders(entry).some((header) => /authorization|api[-_]?key|token|cookie|session/i.test(String(header.name || "")))) {
         hasAuth = true;
       }
