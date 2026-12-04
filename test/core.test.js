@@ -290,7 +290,7 @@ test("generated reports include full secret values without masking or caps", () 
   const data = har(...entries);
   const markdown = generateReport(data, "markdown");
   const html = generateReport(data, "html");
-  assert.match(markdown, /"value": "Bearer ghp_/);
+  assert.match(markdown, /"value": "ghp_/);
   assert.match(markdown, new RegExp(token + "29"));
   assert.match(html, new RegExp(token + "29"));
   assert.doesNotMatch(markdown, /masked/i);
