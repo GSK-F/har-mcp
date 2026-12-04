@@ -1,3 +1,4 @@
+import { URL } from "node:url";
 import {
   getEntries,
   urlOf,
@@ -6,6 +7,7 @@ import {
   domainOf,
   getHeaderValue,
   responseBody,
+  postBody,
   requestHeaders,
   responseHeaders,
   startedDateTime,
@@ -280,7 +282,7 @@ function jsonSchema(value) {
       properties: Object.fromEntries(Object.entries(value).map(([key, item]) => [key, jsonSchema(item)])),
     };
   }
-  if (typeof value === "integer") return { type: "integer" };
+  if (typeof value === "number" && Number.isInteger(value)) return { type: "integer" };
   if (typeof value === "number") return { type: "number" };
   if (typeof value === "boolean") return { type: "boolean" };
   return { type: "string" };
