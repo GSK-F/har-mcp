@@ -249,11 +249,9 @@ function renderMarkdown(c) {
   if (c.secrets.count) {
     lines.push("## Potential Secrets");
     lines.push("");
-    lines.push("| Type | Where | Location | Value (masked) |");
-    lines.push("| --- | --- | --- | --- |");
-    for (const s of c.secrets.secrets.slice(0, 25)) {
-      lines.push(`| ${s.type} | ${s.where} | ${s.location} | ${s.value} |`);
-    }
+    lines.push("```json");
+    lines.push(JSON.stringify(c.secrets.secrets, null, 2));
+    lines.push("```");
     lines.push("");
   }
 
@@ -273,7 +271,7 @@ function renderMarkdown(c) {
   lines.push("");
   const firstEndpoint = c.endpoints.apiEndpoints[0];
   if (firstEndpoint) {
-    const sampleUrl = `https://${firstEndpoint.domain}${firstEndpoint.path}`;
+    const sampleUrl = firstEndpoint.sampleUrl;
     lines.push("```bash");
     lines.push(shellQuote(`curl -X ${firstEndpoint.method} ${sampleUrl}`));
     lines.push("```");
@@ -315,7 +313,7 @@ ${rows(c.graphql.operations.slice(0, 50), (o) => `<tr><td>${esc(o.operationName 
 </table>
 <h2>Secrets</h2>
 <table><tr><th>Type</th><th>Where</th><th>Location</th><th>Value</th></tr>
-${rows(c.secrets.secrets.slice(0, 50), (s) => `<tr><td>${esc(s.type)}</td><td>${esc(s.where)}</td><td>${esc(s.location)}</td><td>${esc(s.value)}</td></tr>`)}
+${rows(c.secrets.secrets, (s) => `<tr><td>${esc(s.type)}</td><td>${esc(s.where)}</td><td>${esc(s.location)}</td><td>${esc(s.value)}</td></tr>`)}
 </table>
 <h2>Issues</h2>
 <ul>
