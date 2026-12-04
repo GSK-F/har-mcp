@@ -7,7 +7,7 @@ import {
   getHeaderValue,
   responseBody,
   postBody,
-  queryParams,
+  pathOf,
   requestHeaders,
   responseHeaders,
   startedDateTime,
@@ -16,7 +16,6 @@ import {
 import {
   extractEndpoints,
   detectGraphQL,
-  extractJsonStructure,
 } from "./analyze.js";
 import { hostPort, matchesHost, mimeClass, codeClass, isWebSocket, isSse } from "./request.js";
 
@@ -177,8 +176,7 @@ function schemaOf(value, depth = 0) {
       ...(Object.keys(properties).length ? { required: Object.keys(properties) } : {}),
     };
   }
-  if (typeof value === "integer") return { type: "integer" };
-  if (typeof value === "number") return { type: "number" };
+  if (typeof value === "number") return { type: Number.isInteger(value) ? "integer" : "number" };
   if (typeof value === "boolean") return { type: "boolean" };
   return { type: "string" };
 }
@@ -194,7 +192,7 @@ function endpointSamples(entries, endpoint) {
     entry &&
     methodOf(entry) === endpoint.method &&
     domainOf(urlOf(entry)) === endpoint.domain &&
-    normalizeApiPath(new URL(urlOf(entry)).pathname) === endpoint.path
+    normalizeApiPath(pathOf(urlOf(entry))) === endpoint.path
   );
 }
 
