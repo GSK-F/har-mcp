@@ -99,7 +99,7 @@ export function loadHar(filePath) {
   const resolved = resolveHarPath(filePath);
   const stat = fs.statSync(resolved);
   if (!stat.isFile()) throw new HarError(`HAR path is not a file: ${filePath}`);
-  const key = `${resolved}:${stat.size}:${stat.mtimeMs}`;`${resolved}:${stat.size}:${stat.mtimeMs}`;
+  const key = `${resolved}:${stat.size}:${stat.mtimeMs}`;
   const cached = harCache.get(key);
   if (cached) return cached;
 
