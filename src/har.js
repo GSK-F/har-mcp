@@ -64,18 +64,42 @@ export function clearHarCache() {
   harCache.clear();
 }
 
-export function loadHar(filePath) {
+function isWithinDirectory(directory, target) {
+  const relative = path.relative(directory, target);
+  return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+function resolveHarPath(filePath) {
   if (typeof filePath !== "string" || !filePath.trim()) throw new HarError("HAR path is required");
   let resolved;
-  let stat;
   try {
     resolved = fs.realpathSync(filePath);
-    stat = fs.statSync(resolved);
   } catch {
     throw new HarError(`HAR file not found: ${filePath}`);
   }
+  const roots = [
+    process.cwd(),
+    os.tmpdir(),
+    ...(process.env.HAR_ALLOWED_DIRS || "").split(path.delimiter).filter(Boolean),
+  ];
+  const allowed = roots.some((root) => {
+    try {
+      return isWithinDirectory(fs.realpathSync(root), resolved);
+    } catch {
+      return false;
+    }
+  });
+  if (!allowed) {
+    throw new HarError("HAR path is outside the allowed directories. Set HAR_ALLOWED_DIRS to permit additional locations.");
+  }
+  return resolved;
+}
+
+export function loadHar(filePath) {
+  const resolved = resolveHarPath(filePath);
+  const stat = fs.statSync(resolved);
   if (!stat.isFile()) throw new HarError(`HAR path is not a file: ${filePath}`);
-  const key = `${resolved}:${stat.size}:${stat.mtimeMs}`;
+  const key = `${resolved}:${stat.size}:${stat.mtimeMs}`;`${resolved}:${stat.size}:${stat.mtimeMs}`;
   const cached = harCache.get(key);
   if (cached) return cached;
 
