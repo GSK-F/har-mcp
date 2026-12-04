@@ -7,8 +7,6 @@ import {
   requestHeaders,
   responseHeaders,
   getHeaderValue,
-  postBody,
-  responseBody,
   responseSize,
   durationMs,
   startedDateTime,
@@ -269,7 +267,9 @@ export function buildBody(entry, side) {
   if (contentType && contentType.toLowerCase().includes("json")) {
     try {
       return JSON.stringify(JSON.parse(body), null, 2);
-    } catch {}
+    } catch {
+      return body;
+    }
   }
   return body;
 }
