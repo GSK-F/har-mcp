@@ -162,7 +162,8 @@ export function generateOpenApi(data) {
     }
     if (!["http:", "https:"].includes(url.protocol)) continue;
     const method = methodOf(entry).toLowerCase();
-    const path = url.pathname.replace(/(^|\/)\d+(?=\/|$)/g, "$1{id}");
+    let idIndex = 0;
+    const path = url.pathname.split("/").map((segment) => idSegment.test(segment) ? `{id${++idIndex}}` : segment).join("/");
     const key = `${method} ${path}`;
     const serverUrl = url.origin;
     servers.set(serverUrl, { url: serverUrl });
