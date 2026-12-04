@@ -240,11 +240,12 @@ function csharpRestSharp(ctx) {
 
 function dartDio(ctx) {
   const lines = [
+    "import 'dart:io';",
     "import 'package:dio/dio.dart';",
     "",
-    "void main() async {",
+    "Future<void> main() async {",
     "  final dio = Dio();",
-    `  final response = await dio.request(`,
+    "  final response = await dio.request(",
     `    ${JSON.stringify(ctx.url)},`,
     "    options: Options(",
     `      method: ${JSON.stringify(ctx.method)},`,
@@ -252,13 +253,16 @@ function dartDio(ctx) {
     "    ),",
   ];
   if (ctx.hasBody) {
-    lines.push(`    data: ${jsonEmbed(ctx)},`);
+    lines.push(ctx.isBinary
+      ? `    data: await File(${JSON.stringify(BINARY_PATH)}).readAsBytes(),`
+      : `    data: ${jsonEmbed(ctx)},`);
   }
   lines.push("  );");
   lines.push("  print(response.data);");
   lines.push("}");
   return lines.join("\n");
 }
+
 
 function goNative(ctx) {
   const imports = ['"fmt"', '"io"', '"net/http"'];
@@ -452,19 +456,25 @@ function kotlinOkHttp(ctx) {
 
 
 function jsAxios(ctx, target) {
-  const importLine = target === "nodejs" ? "const axios = require('axios');" : "import axios from 'axios';";
-  const lines = [importLine, ""];
-  if (target === "nodejs") {
-    lines.push(`const config = {`);
-  } else {
-    lines.push(`const config = {`);
+  const lines = [target === "nodejs" ? "const axios = require('axios');" : "import axios from 'axios';"];
+  if (ctx.hasBody && ctx.isBinary) {
+    if (target === "nodejs") {
+      lines.push("const fs = require('node:fs');");
+      lines.push(`const data = fs.createReadStream(${JSON.stringify(BINARY_PATH)});`);
+    } else {
+      lines.push(`const input = document.querySelector("input[type=file]");`);
+      lines.push("const data = input?.files?.[0];");
+      lines.push("if (!data) throw new Error('Select the request body file');");
+    }
+  } else if (ctx.hasBody) {
+    lines.push(`const data = ${jsonEmbed(ctx)};`);
   }
+  lines.push("");
+  lines.push("const config = {");
   lines.push(`  method: ${JSON.stringify(ctx.method)},`);
   lines.push(`  url: ${JSON.stringify(ctx.url)},`);
   lines.push(`  headers: ${JSON.stringify(ctx.headers, null, 2).replace(/\n/g, "\n  ")},`);
-  if (ctx.hasBody) {
-    lines.push(`  data: ${jsonEmbed(ctx)},`);
-  }
+  if (ctx.hasBody) lines.push("  data");
   lines.push("};");
   lines.push("");
   lines.push("axios.request(config)");
@@ -473,16 +483,26 @@ function jsAxios(ctx, target) {
   return lines.join("\n");
 }
 
+
 function jsFetch(ctx, target) {
   const lines = [];
-  if (target === "nodejs") lines.push("// Node.js 18+ global fetch");
+  if (target === "nodejs" && ctx.hasBody && ctx.isBinary) {
+    lines.push("const fs = require('node:fs');");
+  }
   lines.push(`const url = ${JSON.stringify(ctx.url)};`);
-  lines.push(`const options = {`);
+  if (ctx.hasBody && ctx.isBinary && target !== "nodejs") {
+    lines.push('const input = document.querySelector("input[type=file]");');
+    lines.push("const body = input?.files?.[0];");
+    lines.push("if (!body) throw new Error('Select the request body file');");
+  } else if (ctx.hasBody && ctx.isBinary) {
+    lines.push(`const body = fs.createReadStream(${JSON.stringify(BINARY_PATH)});`);
+  } else if (ctx.hasBody) {
+    lines.push(`const body = ${JSON.stringify(ctx.bodyText)};`);
+  }
+  lines.push("const options = {");
   lines.push(`  method: ${JSON.stringify(ctx.method)},`);
   lines.push(`  headers: ${JSON.stringify(ctx.headers, null, 2).replace(/\n/g, "\n  ")},`);
-  if (ctx.hasBody) {
-    lines.push(`  body: ${ctx.isBinary ? JSON.stringify(BINARY_PLACEHOLDER) : JSON.stringify(ctx.bodyText)},`);
-  }
+  if (ctx.hasBody) lines.push("  body");
   lines.push("};");
   lines.push("");
   lines.push("fetch(url, options)");
@@ -492,42 +512,57 @@ function jsFetch(ctx, target) {
   return lines.join("\n");
 }
 
+
 function jsJquery(ctx) {
-  const lines = ["// Browser (jQuery)", `$.ajax({`];
+  const lines = [];
+  if (ctx.hasBody && ctx.isBinary) {
+    lines.push('const input = document.querySelector("input[type=file]");');
+    lines.push("const data = input?.files?.[0];");
+    lines.push("if (!data) throw new Error('Select the request body file');");
+  } else if (ctx.hasBody) {
+    lines.push(`const data = ${JSON.stringify(ctx.bodyText)};`);
+  }
+  lines.push("$.ajax({");
   lines.push(`  url: ${JSON.stringify(ctx.url)},`);
   lines.push(`  method: ${JSON.stringify(ctx.method)},`);
   lines.push(`  headers: ${JSON.stringify(ctx.headers, null, 2).replace(/\n/g, "\n  ")},`);
   if (ctx.hasBody) {
-    lines.push(`  data: ${ctx.isBinary ? JSON.stringify(BINARY_PLACEHOLDER) : JSON.stringify(ctx.bodyText)},`);
-    if (ctx.ct) lines.push(`  contentType: ${JSON.stringify(ctx.ct)},`);
+    lines.push("  data,");
+    if (ctx.isBinary) lines.push("  processData: false,");
+    if (ctx.ct) lines.push(`  contentType: ${ctx.isBinary ? "false" : JSON.stringify(ctx.ct)},`);
   }
   lines.push("})");
-  lines.push("  .done((data) => console.log(data))");
-  lines.push("  .fail((err) => console.error(err));");
+  lines.push("  .done((response) => console.log(response))");
+  lines.push("  .fail((error) => console.error(error));");
   return lines.join("\n");
 }
 
+
 function jsXhr(ctx) {
-  const lines = ["// Browser (XMLHttpRequest)"];
-  lines.push("const xhr = new XMLHttpRequest();");
+  const lines = ["const xhr = new XMLHttpRequest();"];
+  if (ctx.hasBody && ctx.isBinary) {
+    lines.push('const input = document.querySelector("input[type=file]");');
+    lines.push("const body = input?.files?.[0];");
+    lines.push("if (!body) throw new Error('Select the request body file');");
+  }
   lines.push(`xhr.open(${JSON.stringify(ctx.method)}, ${JSON.stringify(ctx.url)});`);
-  for (const [n, v] of Object.entries(ctx.headers)) {
-    lines.push(`xhr.setRequestHeader(${JSON.stringify(n)}, ${JSON.stringify(v)});`);
+  for (const [name, value] of Object.entries(ctx.headers)) {
+    if (ctx.isBinary && name.toLowerCase() === "content-type") continue;
+    lines.push(`xhr.setRequestHeader(${JSON.stringify(name)}, ${JSON.stringify(value)});`);
   }
   lines.push("xhr.onload = () => console.log(xhr.responseText);");
-  if (ctx.hasBody) {
-    lines.push(`xhr.send(${ctx.isBinary ? JSON.stringify(BINARY_PLACEHOLDER) : JSON.stringify(ctx.bodyText)});`);
-  } else {
-    lines.push("xhr.send();");
-  }
+  lines.push("xhr.onerror = () => console.error('Network request failed');");
+  lines.push(ctx.hasBody ? `xhr.send(${ctx.isBinary ? "body" : JSON.stringify(ctx.bodyText)});` : "xhr.send();");
   return lines.join("\n");
 }
+
 
 function nodeNative(ctx) {
   const u = new URL(ctx.url);
   const lib = u.protocol === "https:" ? "https" : "http";
   const lines = [
-    `const ${lib} = require('${lib}');`,
+    `const ${lib} = require('node:${lib}');`,
+    "const fs = require('node:fs');",
     `const url = new URL(${JSON.stringify(ctx.url)});`,
     "const options = {",
     `  method: ${JSON.stringify(ctx.method)},`,
@@ -537,31 +572,35 @@ function nodeNative(ctx) {
     `  headers: ${JSON.stringify(ctx.headers, null, 2).replace(/\n/g, "\n  ")},`,
     "};",
     `const req = ${lib}.request(options, (res) => {`,
-    "  let data = '';",
-    "  res.on('data', (chunk) => (data += chunk));",
-    "  res.on('end', () => console.log(data));",
+    "  const chunks = [];",
+    "  res.on('data', (chunk) => chunks.push(chunk));",
+    "  res.on('end', () => console.log(Buffer.concat(chunks).toString('utf8')));",
     "});",
+    "req.on('error', (error) => console.error(error));",
   ];
   if (ctx.hasBody) {
-    if (ctx.isBinary) {
-      lines.push(`// binary body: use fs.createReadStream(${JSON.stringify(BINARY_PATH)}) and req.write/pipe`);
-      lines.push(`req.write(${JSON.stringify(BINARY_PLACEHOLDER)});`);
-    } else {
-      lines.push(`req.write(${JSON.stringify(ctx.bodyText)});`);
-    }
+    lines.push(ctx.isBinary
+      ? `req.end(fs.readFileSync(${JSON.stringify(BINARY_PATH)}));`
+      : `req.end(${JSON.stringify(ctx.bodyText)});`);
+  } else {
+    lines.push("req.end();");
   }
-  lines.push("req.end();");
   return lines.join("\n");
 }
 
+
 function nodeRequest(ctx) {
-  const lines = ["const request = require('request');", ""];
+  const lines = ["const request = require('request');"];
+  if (ctx.hasBody && ctx.isBinary) lines.push("const fs = require('node:fs');");
+  lines.push("");
   lines.push("request({");
   lines.push(`  method: ${JSON.stringify(ctx.method)},`);
   lines.push(`  url: ${JSON.stringify(ctx.url)},`);
   lines.push(`  headers: ${JSON.stringify(ctx.headers, null, 2).replace(/\n/g, "\n  ")},`);
   if (ctx.hasBody) {
-    lines.push(`  body: ${ctx.isBinary ? JSON.stringify(BINARY_PLACEHOLDER) : JSON.stringify(ctx.bodyText)},`);
+    lines.push(ctx.isBinary
+      ? `  body: fs.createReadStream(${JSON.stringify(BINARY_PATH)}),`
+      : `  body: ${JSON.stringify(ctx.bodyText)},`);
   }
   lines.push("}, (error, response, body) => {");
   lines.push("  if (error) { console.error(error); return; }");
@@ -570,19 +609,25 @@ function nodeRequest(ctx) {
   return lines.join("\n");
 }
 
+
 function nodeUnirest(ctx) {
-  const lines = ["const unirest = require('unirest');", ""];
-  lines.push(`unirest.method(${JSON.stringify(ctx.method)})`);
-  lines.push(`  .url(${JSON.stringify(ctx.url)})`);
-  for (const [n, v] of Object.entries(ctx.headers)) {
-    lines.push(`  .header(${JSON.stringify(n)}, ${JSON.stringify(v)})`);
+  const lines = ["const unirest = require('unirest');"];
+  lines.push(`const request = unirest(${JSON.stringify(ctx.method)}, ${JSON.stringify(ctx.url)});`);
+  for (const [name, value] of Object.entries(ctx.headers)) {
+    lines.push(`request.headers({ ${JSON.stringify(name)}: ${JSON.stringify(value)} });`);
   }
   if (ctx.hasBody) {
-    lines.push(`  .send(${ctx.isBinary ? JSON.stringify(BINARY_PLACEHOLDER) : JSON.stringify(ctx.bodyText)})`);
+    if (ctx.isBinary) {
+      lines.push("const fs = require('node:fs');");
+      lines.push(`request.attach('file', fs.createReadStream(${JSON.stringify(BINARY_PATH)}));`);
+    } else {
+      lines.push(`request.send(${JSON.stringify(ctx.bodyText)});`);
+    }
   }
-  lines.push("  .end((response) => console.log(response.body));");
+  lines.push("request.end((response) => console.log(response.body));");
   return lines.join("\n");
 }
+
 
 function phpCurl(ctx) {
   const headerArr = Object.entries(ctx.headers).map(([n, v]) => phpStr(`${n}: ${v}`));
@@ -593,7 +638,7 @@ function phpCurl(ctx) {
   lines.push(`curl_setopt($ch, CURLOPT_HTTPHEADER, [${headerArr.map((h) => "\n  " + h).join(",")}\n]);`);
   if (ctx.hasBody) {
     if (ctx.isBinary) {
-      lines.push(`// binary body: curl_setopt($ch, CURLOPT_POSTFIELDS, file_get_contents(${phpStr(BINARY_PATH)}));`);
+      lines.push(`curl_setopt($ch, CURLOPT_POSTFIELDS, file_get_contents(${phpStr(BINARY_PATH)}));`);
     } else {
       lines.push(`curl_setopt($ch, CURLOPT_POSTFIELDS, ${phpStr(ctx.bodyText)});`);
     }
@@ -614,7 +659,9 @@ function phpGuzzle(ctx) {
   lines.push("  [");
   lines.push(`    'headers' => [${Object.entries(ctx.headers).map(([n, v]) => "\n      " + phpStr(n) + " => " + phpStr(v)).join(",")}\n    ],`);
   if (ctx.hasBody) {
-    lines.push(`    'body' => ${phpStr(ctx.bodyText)},`);
+    lines.push(ctx.isBinary
+      ? `    'body' => fopen(${phpStr(BINARY_PATH)}, 'rb'),`
+      : `    'body' => ${phpStr(ctx.bodyText)},`);
   }
   lines.push("  ]");
   lines.push(");");
