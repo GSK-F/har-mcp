@@ -12,7 +12,6 @@ import {
   pathOf,
   postBody,
   responseBody,
-  statusOf,
   requestHeaders,
   responseHeaders,
 } from "./har.js";
@@ -170,7 +169,7 @@ export function compareHar(dataA, dataB) {
     const after = bMap.get(key);
     const changes = compareEndpoint(dataA, dataB, endpoint, after);
     const changed = endpoint.count !== after.count ||
-      changes.errors !== undefined ||
+      changes.statusesChanged ||
       changes.requestChanged ||
       changes.responseChanged ||
       changes.headersChanged ||
