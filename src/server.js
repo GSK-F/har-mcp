@@ -68,7 +68,7 @@ function fmtBytes(n) {
 }
 
 export function createServer() {
-  const server = new McpServer({ name: "har-mcp", version: "0.1.0" });
+  const server = new McpServer({ name: "har-mcp", version: "1.0.0" });
 
   server.tool(
     "list_requests",
@@ -176,11 +176,7 @@ export function createServer() {
       const data = loadHar(har_path);
       const res = findHeaders(data, name);
       if (!res.count) return `No header "${name}" found.`;
-      const rows = res.matches.slice(0, 100).map((m) => [m.index, m.side, m.value, m.url]);
-      return (
-        `Found ${res.count} matching header(s) for "${name}":\n\n` +
-        table(["#", "Side", "Value", "URL"], rows, [6, 9, 50, 50])
-      );
+      return JSON.stringify({ count: res.count, matches: res.matches }, null, 2);
     })
   );
 
@@ -195,17 +191,13 @@ export function createServer() {
       const data = loadHar(har_path);
       const res = findCookies(data, name);
       if (!res.count) return name ? `No cookie "${name}" found.` : "No cookies found.";
-      const rows = res.matches.slice(0, 100).map((m) => [m.index, m.side, m.name, m.domain, m.value]);
-      return (
-        `Found ${res.count} cookie(s) (filter: ${res.cookie}):\n\n` +
-        table(["#", "Side", "Name", "Domain", "Value"], rows, [6, 9, 20, 22, 40])
-      );
+      return JSON.stringify({ count: res.count, cookie: res.cookie, matches: res.matches }, null, 2);
     })
   );
 
   server.tool(
     "generate_code",
-    "Generate a ready-to-run code snippet that replays a captured HTTP request. Languages: c, csharp, dart, go, java, javascript, kotlin, nodejs, php, python, shell. Frameworks depend on language (e.g. csharp->httpclient|restsharp, java->asynchttp|httpclient|okhttp|unirest, javascript/nodejs->axios|fetch|jquery|xhr|native|request|unirest, php->curl|guzzle, python->httpclient|requests). Binary bodies use a file placeholder.",
+    "Generate a ready-to-run code snippet that replays a captured HTTP request. Languages: c, csharp, dart, go, java, javascript, kotlin, nodejs, php, python, shell. Frameworks depend on language (e.g. csharp->httpclient|restsharp, java->asynchttp|httpclient|okhttp|unirest, javascript/nodejs->axios|fetch|jquery|xhr|native|request|unirest, php->curl|guzzle, python->httpclient|requests). Binary request bodies use a local file path or a browser file input.",
     {
       har_path: z.string().describe("Path to the .har file"),
       index: z.number().int().min(0).describe("Request index from list_requests"),
@@ -338,17 +330,13 @@ export function createServer() {
 
   server.tool(
     "find_secrets",
-    "Hunt for leaked secrets: Bearer tokens, JWTs, API keys, AWS/Stripe/GitHub tokens, private keys (values are masked).",
+    "Hunt for leaked secrets: Bearer tokens, JWTs, API keys, AWS/Stripe/GitHub tokens, private keys. Values are returned in full.",
     { har_path: z.string().describe("Path to the .har file") },
     wrap(async ({ har_path }) => {
       const data = loadHar(har_path);
       const { count, secrets } = findSecrets(data);
       if (!count) return "No obvious secrets detected.";
-      const rows = secrets.slice(0, 100).map((s) => [s.type, s.where, s.location, s.value]);
-      return (
-        `Found ${count} potential secret(s) (values masked):\n\n` +
-        table(["Type", "Where", "Location", "Value"], rows, [16, 14, 40, 24])
-      );
+      return JSON.stringify({ count, secrets }, null, 2);
     })
   );
 
@@ -381,7 +369,7 @@ export function createServer() {
       const lines = [`Total issues: ${total}`, ""];
       const push = (title, arr, render) => {
         lines.push(`### ${title} (${arr.length})`);
-        if (arr.length) lines.push(...arr.slice(0, 30).map(render), "");
+        if (arr.length) lines.push(...arr.map(render), "");
       };
       push("HTTP errors (4xx/5xx)", issues.errors, (e) => `- ${e.request} -> ${e.status}`);
       push("Redirects (3xx)", issues.redirects, (e) => `- ${e.request} -> ${e.status} => ${e.location}`);
@@ -452,10 +440,19 @@ export function createServer() {
       }
       if (res.newSecrets.length) {
         lines.push("### New secrets");
-        for (const s of res.newSecrets.slice(0, 30)) lines.push(`- [${s.type}] ${s.where} ${s.value}`);
+        lines.push("```json");
+        lines.push(JSON.stringify(res.newSecrets, null, 2));
+        lines.push("```");
         lines.push("");
       }
-      return lines.join("\n");
+             if (res.newCookies.length) {
+         lines.push("### New cookies");
+         lines.push("```json");
+         lines.push(JSON.stringify(res.newCookies, null, 2));
+         lines.push("```");
+         lines.push("");
+       }
+       return lines.join("\n");
     })
   );
 
@@ -465,22 +462,25 @@ export function createServer() {
     { har_path: z.string().describe("Path to the .har file") },
     wrap(async ({ har_path }) => {
       const data = loadHar(har_path);
+      const entries = getEntries(data).filter(Boolean);
       const endpoints = extractEndpoints(data);
       const graphql = detectGraphQL(data);
       const secrets = findSecrets(data);
       const domains = groupByDomain(data);
       const issues = detectIssues(data);
+      const firstEntry = entries[0];
+      const lastEntry = entries.at(-1);
       const lines = [
-        `# HAR Summary`,
-        ``,
-        `- Requests: ${getEntries(data).length}`,
+        "# HAR Summary",
+        "",
+        `- Requests: ${entries.length}`,
         `- Unique endpoints: ${endpoints.total} (API-like: ${endpoints.apiEndpoints.length})`,
         `- Domains: ${domains.totalDomains}`,
         `- GraphQL operations: ${graphql.count}`,
         `- Potential secrets: ${secrets.count}`,
         `- Issues: ${issues.total} (errors: ${issues.issues.errors.length}, redirects: ${issues.issues.redirects.length}, CORS: ${issues.issues.cors.length})`,
-        `- Capture start: ${startedDateTime(getEntries(data)[0])}`,
-        `- Total duration: ${durationMs(getEntries(data)[getEntries(data).length - 1])}ms`,
+        `- Capture start: ${firstEntry ? startedDateTime(firstEntry) : "unknown"}`,
+        `- Total duration: ${lastEntry ? durationMs(lastEntry) : 0}ms`,
       ];
       return lines.join("\n");
     })

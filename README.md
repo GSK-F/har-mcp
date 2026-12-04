@@ -81,7 +81,7 @@ Agent:
 }
 
 > find_secrets(har_path="capture.har")
-Found 1 potential secret(s) (values masked)
+Found 1 potential secret(s) (full values returned)
 
 > get_request(har_path="capture.har", index=42)
 Authorization: Bearer eyJhbGciOi...
@@ -129,7 +129,7 @@ The server is designed for language models:
 - **Deterministic output** — same input always returns same output.
 - **Machine-readable** — structured text, JSON, and markdown.
 - **Predictable schema** — Zod-validated arguments and return types.
-- **Token efficient** — compact output with optional truncation.
+- **Structured output** — compact summaries with complete raw values in inspection tools.
 - **Self-documenting** — `help()` and `recommend_tool()` let agents discover capabilities without external docs.
 
 ## Output Examples
@@ -149,11 +149,17 @@ Detected 3 GraphQL operation(s)
 ### find_secrets
 
 
-Found 1 potential secret(s) (values masked)
-
-| Type | Where | Location | Value |
-|------|-------|----------|-------|
-| bearer | authorization | https://api.example.com | eyJhbG... |
+{
+  "count": 1,
+  "secrets": [
+    {
+      "type": "bearer",
+      "where": "request-header",
+      "location": "https://api.example.com",
+      "value": "<full bearer token value>"
+    }
+  ]
+}
 
 
 ### timeline (mermaid)
@@ -180,7 +186,7 @@ gantt
 - No network requests are made to external services.
 - No telemetry, analytics, or phone-home.
 - No external APIs contacted.
-- Secrets are **masked** in tool output.
+- Secrets detected by `find_secrets` are returned with their full values for direct inspection.
 
 ## Supported Code Generation
 
@@ -279,6 +285,16 @@ Add to your MCP settings:
   - `snippets.js` — code generation (11 languages, ~15 frameworks)
   - `compare.js` — HAR diffing
   - `insights.js` — timeline, dependency tree, OpenAPI, describe
+
+## HAR file access
+
+HAR reads and destructive mutations are restricted to configured filesystem roots.
+
+- Default allowed root: the server process working directory.
+- Set `HAR_ALLOWED_DIRS` to additional allowed directories, separated by the platform path delimiter.
+- On Linux, for example: `HAR_ALLOWED_DIRS=/workspace/project:/tmp/har-files`.
+
+Paths are resolved through the filesystem before access checks. Symbolic links are rejected for destructive operations.
 
 ## Cache / Work Directory
 

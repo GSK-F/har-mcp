@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { URL } from "node:url";
 
 const HAR_CACHE_DIR = path.join(os.homedir(), ".cache", "har");
@@ -35,12 +36,29 @@ function loadIndex() {
   return indexCache;
 }
 
+function writeAtomic(filePath, content) {
+  const directory = path.dirname(filePath);
+  fs.mkdirSync(directory, { recursive: true });
+  const temporaryPath = path.join(directory, "." + path.basename(filePath) + "." + process.pid + "." + randomUUID() + ".tmp");
+  try {
+    fs.writeFileSync(temporaryPath, content, { encoding: "utf-8", flag: "wx", mode: 0o600 });
+    fs.renameSync(temporaryPath, filePath);
+  } catch (error) {
+    try {
+      fs.rmSync(temporaryPath, { force: true });
+    } catch (cleanupError) {
+      error.cleanupError = cleanupError;
+    }
+    throw error;
+  }
+}
+
 function saveIndex() {
   ensureCacheDirs();
   try {
-    fs.writeFileSync(INDEX_PATH, JSON.stringify(indexCache, null, 2), "utf-8");
-  } catch {
-    // ignore index write errors
+    writeAtomic(INDEX_PATH, JSON.stringify(indexCache, null, 2));
+  } catch (error) {
+    process.emitWarning("Unable to persist HAR index: " + error.message);
   }
 }
 
@@ -61,29 +79,97 @@ export function clearHarCache() {
   harCache.clear();
 }
 
-export function loadHar(path) {
-  const stat = fs.statSync(path);
-  const key = `${path}:${stat.size}:${stat.mtimeMs}`;
+function allowedRoots() {
+  const configured = String(process.env.HAR_ALLOWED_DIRS || "")
+    .split(path.delimiter)
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const roots = configured.length ? configured : [process.cwd()];
+  return [...new Set(roots.map((root) => fs.realpathSync(path.resolve(root))))];
+}
+
+function isWithinDirectory(root, target) {
+  const relative = path.relative(root, target);
+  return relative === "" ||
+    (relative !== ".." &&
+      !relative.startsWith(".." + path.sep) &&
+      !path.isAbsolute(relative));
+}
+
+function assertAllowedPath(target) {
+  const roots = allowedRoots();
+  if (!roots.some((root) => isWithinDirectory(root, target))) {
+    throw new HarError("HAR path is outside the allowed directories. Configure HAR_ALLOWED_DIRS to grant access.");
+  }
+  return target;
+}
+
+export function assertReadableHarPath(filePath) {
+  if (typeof filePath !== "string" || !filePath.trim()) {
+    throw new HarError("HAR file path is required");
+  }
+
+  let realPath;
+  try {
+    realPath = fs.realpathSync(path.resolve(filePath));
+  } catch {
+    throw new HarError("HAR file not found: " + path.resolve(filePath));
+  }
+
+  let stat;
+  try {
+    stat = fs.statSync(realPath);
+  } catch {
+    throw new HarError("HAR file not found: " + realPath);
+  }
+
+  if (!stat.isFile()) throw new HarError("HAR path must reference a regular file");
+  assertAllowedPath(realPath);
+  return realPath;
+}
+
+export function loadHar(filePath) {
+  const resolvedPath = assertReadableHarPath(filePath);
+  const stat = fs.statSync(resolvedPath);
+  if (stat.size === 0) throw new HarError("HAR file is empty: " + resolvedPath);
+
+  const key = resolvedPath + ":" + stat.size + ":" + stat.mtimeMs;
+  for (const cachedKey of harCache.keys()) {
+    if (cachedKey.startsWith(resolvedPath + ":") && cachedKey !== key) harCache.delete(cachedKey);
+  }
   const cached = harCache.get(key);
   if (cached) return cached;
 
-  if (!fs.existsSync(path)) {
-    throw new HarError(`HAR file not found: ${path}`);
-  }
-  if (stat.size === 0) {
-    throw new HarError(`HAR file is empty: ${path}`);
-  }
   let data;
   try {
-    data = JSON.parse(fs.readFileSync(path, "utf-8"));
-  } catch (err) {
-    throw new HarError(`Invalid JSON in HAR file: ${err.message}`);
+    data = JSON.parse(fs.readFileSync(resolvedPath, "utf-8"));
+  } catch (error) {
+    throw new HarError("Invalid JSON in HAR file: " + error.message);
   }
-  if (!data || typeof data !== "object" || !data.log) {
+  if (!data || typeof data !== "object" || !data.log || typeof data.log !== "object") {
     throw new HarError("Not a valid HAR file (missing top-level 'log' object)");
+  }
+  if (data.log.entries != null && !Array.isArray(data.log.entries)) {
+    throw new HarError("Invalid HAR file: log.entries must be an array");
   }
   harCache.set(key, data);
   return data;
+}
+
+export function assertWritableHarPath(filePath) {
+  if (typeof filePath !== "string" || !filePath.trim()) {
+    throw new HarError("HAR file path is required");
+  }
+  const resolvedPath = path.resolve(filePath);
+  let stat;
+  try {
+    stat = fs.lstatSync(resolvedPath);
+  } catch {
+    throw new HarError("HAR file not found: " + resolvedPath);
+  }
+  if (stat.isSymbolicLink()) throw new HarError("Refusing to modify a symbolic link");
+  if (!stat.isFile()) throw new HarError("HAR path must reference a regular file");
+  return assertAllowedPath(fs.realpathSync(resolvedPath));
 }
 
 function schemeOf(url) {
@@ -106,40 +192,40 @@ function isSse(entry) {
 }
 
 export function loadHarWithIndex(filePath) {
-  const data = loadHar(filePath);
-  const stat = fs.statSync(filePath);
+  const resolvedPath = assertReadableHarPath(filePath);
+  const data = loadHar(resolvedPath);
+  const stat = fs.statSync(resolvedPath);
   const idx = loadIndex();
-  const entry = idx[filePath];
+  const entry = idx[resolvedPath];
   const fresh = entry && entry.size === stat.size && entry.mtimeMs === stat.mtimeMs;
   if (!fresh) {
     const entries = getEntries(data);
+    const validEntries = entries.filter(Boolean);
     let ws = 0,
       sse = 0,
       totalDuration = 0,
       firstStart = null;
     const domainSet = new Set();
-    const hostSet = new Set();
-    let gql;
-    for (const e of entries) {
-      if (isWebSocket(e)) ws += 1;
-      if (isSse(e)) sse += 1;
-      totalDuration += durationMs(e);
-      const sd = startedDateTime(e);
-      if (sd && (!firstStart || sd < firstStart)) firstStart = sd;
+    for (const entry of validEntries) {
+      if (isWebSocket(entry)) ws += 1;
+      if (isSse(entry)) sse += 1;
+      totalDuration += durationMs(entry);
+      const started = startedDateTime(entry);
+      if (started && (!firstStart || started < firstStart)) firstStart = started;
+      let parsedUrl;
       try {
-        domainSet.add(new URL(urlOf(e)).host);
-      } catch { /* ignore */ }
-      try {
-        hostSet.add(new URL(urlOf(e)).host);
-      } catch { /* ignore */ }
+        parsedUrl = new URL(urlOf(entry));
+      } catch {
+        continue;
+      }
+      domainSet.add(parsedUrl.host);
     }
-    const gqlOps = detectGraphQLBasic(entries);
-    gql = gqlOps.length;
-    idx[filePath] = {
+    const gql = detectGraphQLBasic(validEntries).length;
+    idx[resolvedPath] = {
       size: stat.size,
       mtimeMs: stat.mtimeMs,
-      entries: entries.length,
-      hosts: hostSet.size,
+      entries: validEntries.length,
+      hosts: domainSet.size,
       domains: [...domainSet],
       hasGraphQL: gql > 0,
       hasWebSocket: ws > 0,
@@ -150,33 +236,51 @@ export function loadHarWithIndex(filePath) {
     };
     saveIndex();
   }
-  return { data, index: idx[filePath] };
+  return { data, index: idx[resolvedPath] };
 }
 
 function detectGraphQLBasic(entries) {
-  const ops = [];
-  for (const e of entries) {
-    const url = urlOf(e);
-    const ct = getHeaderValue(e, "request", "content-type") || "";
-    if (url.includes("graphql") || ct.toLowerCase().includes("graphql")) {
-      ops.push(e);
+  const operations = [];
+  for (const entry of entries) {
+    if (!entry) continue;
+    const url = urlOf(entry);
+    const contentType = String(getHeaderValue(entry, "request", "content-type") || "").toLowerCase();
+    const body = postBody(entry) || "";
+    let detected = /graphql/i.test(url) || contentType.includes("graphql");
+
+    if (!detected && body) {
+      try {
+        const parsed = JSON.parse(body);
+        detected = Boolean(parsed && (typeof parsed.query === "string" || parsed.operationName || parsed.variables));
+      } catch {
+        detected = /\\b(query|mutation|subscription)\\b\\s*[({]/i.test(body);
+      }
     }
+
+    if (detected) operations.push(entry);
   }
-  return ops;
+  return operations;
 }
 
 export function backupPath(filePath) {
   ensureCacheDirs();
   const base = path.basename(filePath);
-  return path.join(BACKUP_DIR, `${base}.bak`);
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  return path.join(BACKUP_DIR, base + "." + stamp + "." + randomUUID() + ".bak");
 }
 
-export function saveHar(path, data) {
-  fs.writeFileSync(path, JSON.stringify(data, null, 2), "utf-8");
+export function saveHar(filePath, data) {
+  const target = path.resolve(filePath);
+  try {
+    if (fs.lstatSync(target).isSymbolicLink()) throw new HarError("Refusing to overwrite a symbolic link");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  writeAtomic(target, JSON.stringify(data, null, 2));
 }
 
 export function getEntries(data) {
-  return (data?.log?.entries || []).filter(Boolean);
+  return Array.isArray(data?.log?.entries) ? data.log.entries : [];
 }
 
 function headerValue(headers, name) {

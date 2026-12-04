@@ -7,8 +7,6 @@ import {
   requestHeaders,
   responseHeaders,
   getHeaderValue,
-  postBody,
-  responseBody,
   responseSize,
   durationMs,
   startedDateTime,
@@ -24,6 +22,20 @@ export function hostPort(url) {
     return port ? `${u.hostname}:${port}` : u.hostname;
   } catch {
     return "";
+  }
+}
+
+export function matchesHost(url, host) {
+  const target = String(host ?? "").trim().toLowerCase();
+  if (!target) return false;
+  try {
+    const parsed = new URL(url);
+    const hostname = parsed.hostname.toLowerCase();
+    const explicitHost = parsed.host.toLowerCase();
+    const normalizedHost = hostPort(url).toLowerCase();
+    return target === hostname || target === explicitHost || target === normalizedHost;
+  } catch {
+    return false;
   }
 }
 
@@ -55,6 +67,7 @@ export function mimeClass(ct) {
   if (c.includes("xml")) return "xml";
   if (c.includes("html")) return "html";
   if (c.includes("javascript") || c.includes("ecmascript") || c.includes("x-js")) return "js";
+  if (c.includes("x-www-form-urlencoded") || c.includes("graphql")) return "text";
   if (/^image\//.test(c)) return "image";
   if (/^audio\//.test(c) || /^video\//.test(c)) return "media";
   if (/octet-stream|application\/pdf|application\/zip|application\/gzip|application\/x-protobuf/.test(c)) return "binary";
@@ -155,20 +168,25 @@ export function matchesFilter(entry, filter) {
   return true;
 }
 
-function isBinaryBody(entry, side) {
-  const ct =
-    side === "response"
-      ? getHeaderValue(entry, "response", "content-type")
-      : getHeaderValue(entry, "request", "content-type");
-  const enc = side === "request" ? entry?.request?.postData?.encoding : entry?.response?.content?.encoding;
-  return (
-    /octet-stream|image\/|audio\/|video\//i.test(ct || "") ||
-    (enc === "base64" && /octet|image|audio|video|pdf|zip/i.test(ct || ""))
-  );
+function rawBody(entry, side) {
+  if (side === "request") {
+    const postData = entry?.request?.postData;
+    if (!postData) return undefined;
+    const value = postData.text != null
+      ? postData.text
+      : postData.params != null
+      ? JSON.stringify(postData.params, null, 2)
+      : undefined;
+    return value == null ? undefined : postData.encoding === "base64" ? "base64:" + value : value;
+  }
+
+  const content = entry?.response?.content;
+  if (!content || content.text == null) return undefined;
+  return content.encoding === "base64" ? "base64:" + content.text : content.text;
 }
 
 export function buildRaw(entry, side) {
-  const u = (() => {
+  const parsedUrl = (() => {
     try {
       return new URL(urlOf(entry));
     } catch {
@@ -176,32 +194,21 @@ export function buildRaw(entry, side) {
     }
   })();
   const lines = [];
+
   if (side === "request") {
     const proto = normalizeHttpVersion(entry?.request?.httpVersion);
-    const target = u ? `${u.pathname}${u.search}` : urlOf(entry);
+    const target = parsedUrl ? parsedUrl.pathname + parsedUrl.search : urlOf(entry);
     lines.push(`${methodOf(entry)} ${target} ${proto}`);
-    for (const h of requestHeaders(entry)) lines.push(`${h.name}: ${h.value}`);
-    lines.push("");
-    if (isBinaryBody(entry, "request")) {
-      lines.push("<binary>");
-    } else if (/multipart\/form-data/i.test(getHeaderValue(entry, "request", "content-type") || "")) {
-      lines.push("<multipart form-data>");
-    } else {
-      const body = postBody(entry);
-      if (body != null) lines.push(body);
-    }
+    for (const header of requestHeaders(entry)) lines.push(`${header.name}: ${header.value}`);
   } else {
     const proto = normalizeHttpVersion(entry?.response?.httpVersion || entry?.request?.httpVersion);
     lines.push(`${proto} ${statusOf(entry)} ${statusTextOf(entry)}`);
-    for (const h of responseHeaders(entry)) lines.push(`${h.name}: ${h.value}`);
-    lines.push("");
-    if (isBinaryBody(entry, "response")) {
-      lines.push("<binary>");
-    } else {
-      const body = responseBody(entry);
-      if (body != null) lines.push(body);
-    }
+    for (const header of responseHeaders(entry)) lines.push(`${header.name}: ${header.value}`);
   }
+
+  lines.push("");
+  const body = rawBody(entry, side);
+  if (body != null) lines.push(body);
   return lines.join("\n");
 }
 
@@ -252,23 +259,19 @@ export function buildQuery(url) {
 }
 
 export function buildBody(entry, side) {
-  const ct =
-    side === "response"
-      ? getHeaderValue(entry, "response", "content-type")
-      : getHeaderValue(entry, "request", "content-type");
-  const body = side === "response" ? responseBody(entry) : postBody(entry);
+  const contentType = side === "response"
+    ? getHeaderValue(entry, "response", "content-type")
+    : getHeaderValue(entry, "request", "content-type");
+  const body = rawBody(entry, side);
   if (body == null) return null;
-  if (isBinaryBody(entry, side)) return "<binary>";
-  if (side === "request" && /multipart\/form-data/i.test(ct || "")) return "<multipart form-data>";
-  if (ct && ct.toLowerCase().includes("json")) {
+  if (contentType && contentType.toLowerCase().includes("json")) {
     try {
-      const pretty = JSON.stringify(JSON.parse(body), null, 2);
-      return pretty.length > 20000 ? pretty.slice(0, 20000) + "\n...[truncated]" : pretty;
+      return JSON.stringify(JSON.parse(body), null, 2);
     } catch {
-      /* fall through */
+      return body;
     }
   }
-  return body.length > 20000 ? body.slice(0, 20000) + "\n...[truncated]" : body;
+  return body;
 }
 
 export function summaryOf(entry, index) {
