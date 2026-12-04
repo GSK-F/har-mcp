@@ -176,11 +176,7 @@ export function createServer() {
       const data = loadHar(har_path);
       const res = findHeaders(data, name);
       if (!res.count) return `No header "${name}" found.`;
-      const rows = res.matches.slice(0, 100).map((m) => [m.index, m.side, m.value, m.url]);
-      return (
-        `Found ${res.count} matching header(s) for "${name}":\n\n` +
-        table(["#", "Side", "Value", "URL"], rows, [6, 9, 50, 50])
-      );
+      return JSON.stringify({ count: res.count, matches: res.matches }, null, 2);
     })
   );
 
@@ -195,17 +191,13 @@ export function createServer() {
       const data = loadHar(har_path);
       const res = findCookies(data, name);
       if (!res.count) return name ? `No cookie "${name}" found.` : "No cookies found.";
-      const rows = res.matches.slice(0, 100).map((m) => [m.index, m.side, m.name, m.domain, m.value]);
-      return (
-        `Found ${res.count} cookie(s) (filter: ${res.cookie}):\n\n` +
-        table(["#", "Side", "Name", "Domain", "Value"], rows, [6, 9, 20, 22, 40])
-      );
+      return JSON.stringify({ count: res.count, cookie: res.cookie, matches: res.matches }, null, 2);
     })
   );
 
   server.tool(
     "generate_code",
-    "Generate a ready-to-run code snippet that replays a captured HTTP request. Languages: c, csharp, dart, go, java, javascript, kotlin, nodejs, php, python, shell. Frameworks depend on language (e.g. csharp->httpclient|restsharp, java->asynchttp|httpclient|okhttp|unirest, javascript/nodejs->axios|fetch|jquery|xhr|native|request|unirest, php->curl|guzzle, python->httpclient|requests). Binary bodies use a file placeholder.",
+    "Generate a ready-to-run code snippet that replays a captured HTTP request. Languages: c, csharp, dart, go, java, javascript, kotlin, nodejs, php, python, shell. Frameworks depend on language (e.g. csharp->httpclient|restsharp, java->asynchttp|httpclient|okhttp|unirest, javascript/nodejs->axios|fetch|jquery|xhr|native|request|unirest, php->curl|guzzle, python->httpclient|requests). Binary request bodies use a local file path or a browser file input.",
     {
       har_path: z.string().describe("Path to the .har file"),
       index: z.number().int().min(0).describe("Request index from list_requests"),
@@ -377,7 +369,7 @@ export function createServer() {
       const lines = [`Total issues: ${total}`, ""];
       const push = (title, arr, render) => {
         lines.push(`### ${title} (${arr.length})`);
-        if (arr.length) lines.push(...arr.slice(0, 30).map(render), "");
+        if (arr.length) lines.push(...arr.map(render), "");
       };
       push("HTTP errors (4xx/5xx)", issues.errors, (e) => `- ${e.request} -> ${e.status}`);
       push("Redirects (3xx)", issues.redirects, (e) => `- ${e.request} -> ${e.status} => ${e.location}`);
@@ -448,7 +440,9 @@ export function createServer() {
       }
       if (res.newSecrets.length) {
         lines.push("### New secrets");
-        for (const s of res.newSecrets.slice(0, 30)) lines.push(`- [${s.type}] ${s.where} ${s.value}`);
+        lines.push("```json");
+        lines.push(JSON.stringify(res.newSecrets, null, 2));
+        lines.push("```");
         lines.push("");
       }
       return lines.join("\n");
