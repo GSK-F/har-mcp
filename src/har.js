@@ -214,11 +214,15 @@ export function backupPath(filePath) {
 }
 
 export function saveHar(filePath, data) {
-  const resolved = path.resolve(filePath);
+  const resolved = fs.existsSync(filePath) ? fs.realpathSync(filePath) : path.resolve(filePath);
   const directory = path.dirname(resolved);
   const temporary = path.join(directory, `.${path.basename(resolved)}.${randomUUID()}.tmp`);
+  let mode = 0o600;
   try {
-    fs.writeFileSync(temporary, JSON.stringify(data, null, 2), { encoding: "utf-8", mode: 0o600, flag: "wx" });
+    mode = fs.statSync(resolved).mode & 0o777;
+  } catch {}
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(data, null, 2), { encoding: "utf-8", mode, flag: "wx" });
     fs.renameSync(temporary, resolved);
   } catch (error) {
     if (fs.existsSync(temporary)) fs.rmSync(temporary, { force: true });
