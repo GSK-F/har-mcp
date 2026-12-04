@@ -264,12 +264,26 @@ export function detectIssues(data) {
     const reqOrigin = getHeaderValue(entry, "request", "origin");
     if (reqOrigin) {
       const allowOrigin = getHeaderValue(entry, "response", "access-control-allow-origin");
-      if (!allowOrigin) issues.cors.push({ request: label, origin: reqOrigin, confidence: "observed" });
+      const allowCredentials = String(getHeaderValue(entry, "response", "access-control-allow-credentials") || "").toLowerCase() === "true";
+      if (!allowOrigin) {
+        issues.cors.push({ request: label, origin: reqOrigin, reason: "missing Access-Control-Allow-Origin", confidence: "observed" });
+      } else if (allowOrigin !== "*" && allowOrigin !== reqOrigin) {
+        issues.cors.push({ request: label, origin: reqOrigin, allowedOrigin: allowOrigin, reason: "request origin does not match allowed origin", confidence: "observed" });
+      } else if (allowOrigin === "*" && allowCredentials) {
+        issues.cors.push({ request: label, origin: reqOrigin, allowedOrigin: allowOrigin, reason: "wildcard origin cannot be combined with credentialed CORS", confidence: "observed" });
+      }
     }
     const ct = (getHeaderValue(entry, "response", "content-type") || "").toLowerCase();
     if (ct.startsWith("text/html")) {
-      const names = new Set(responseHeaders(entry).map((header) => String(header.name || "").toLowerCase()));
-      const missing = SECURITY_HEADERS.filter((header) => !names.has(header));
+      const headers = responseHeaders(entry);
+      const names = new Set(headers.map((header) => String(header.name || "").toLowerCase()));
+      const secure = /^https:\/\//i.test(url);
+      const csp = String(getHeaderValue(entry, "response", "content-security-policy") || "").toLowerCase();
+      const required = SECURITY_HEADERS.filter((header) => header !== "strict-transport-security" || secure);
+      const missing = required.filter((header) => {
+        if (header === "x-frame-options" && csp.includes("frame-ancestors")) return false;
+        return !names.has(header);
+      });
       if (missing.length) issues.missingSecurityHeaders.push({ request: label, missing });
     }
     const cacheControl = (getHeaderValue(entry, "response", "cache-control") || "").toLowerCase();
