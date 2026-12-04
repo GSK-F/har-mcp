@@ -220,7 +220,9 @@ export function saveHar(filePath, data) {
   let mode = 0o600;
   try {
     mode = fs.statSync(resolved).mode & 0o777;
-  } catch {}
+  } catch {
+    mode = 0o600;
+  }
   try {
     fs.writeFileSync(temporary, JSON.stringify(data, null, 2), { encoding: "utf-8", mode, flag: "wx" });
     fs.renameSync(temporary, resolved);
