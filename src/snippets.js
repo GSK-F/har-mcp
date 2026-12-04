@@ -1170,10 +1170,10 @@ function jsFetchMultipart(ctx, target) {
 }
 
 function jsJqueryMultipart(ctx) {
-  const lines = ["// Browser (jQuery)", "const form = new FormData();"];
+  const lines = ["const form = new FormData();"];
   for (const f of ctx.fields) {
     if (f.fileName) {
-      lines.push(`form.append(${JSON.stringify(f.name)}, ${JSON.stringify(f.fileName)}, ${JSON.stringify(basename(f.fileName))});`);
+      lines.push(`form.append(${JSON.stringify(f.name)}, document.querySelector("input[type=file]").files[0], ${JSON.stringify(basename(f.fileName))});`);
     } else {
       lines.push(`form.append(${JSON.stringify(f.name)}, ${JSON.stringify(f.value)});`);
     }
@@ -1181,7 +1181,7 @@ function jsJqueryMultipart(ctx) {
   lines.push(`$.ajax({`);
   lines.push(`  url: ${JSON.stringify(ctx.url)},`);
   lines.push(`  method: ${JSON.stringify(ctx.method)},`);
-  lines.push(`  headers: ${JSON.stringify(mpHeadersObj(ctx), null, 2).replace(/\n/g, "\n  ")},`);
+  lines.push(`  headers: ${JSON.stringify(Object.fromEntries(Object.entries(mpHeadersObj(ctx)).filter(([name]) => name.toLowerCase() !== "content-type")), null, 2).replace(/\n/g, "\n  ")},`);
   lines.push("  data: form,");
   lines.push("  processData: false,");
   lines.push("  contentType: false");
