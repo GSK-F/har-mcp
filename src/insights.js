@@ -6,6 +6,8 @@ import {
   domainOf,
   getHeaderValue,
   responseBody,
+  postBody,
+  queryParams,
   requestHeaders,
   responseHeaders,
   startedDateTime,
@@ -16,7 +18,7 @@ import {
   detectGraphQL,
   extractJsonStructure,
 } from "./analyze.js";
-import { hostPort, mimeClass, codeClass, isWebSocket, isSse } from "./request.js";
+import { hostPort, matchesHost, mimeClass, codeClass, isWebSocket, isSse } from "./request.js";
 
 function fmtRel(ms) {
   const m = Math.floor(ms / 60000);
@@ -30,11 +32,7 @@ export function timeline(data, opts = {}) {
   let entries = getEntries(data);
   if (host) {
     const n = String(host).toLowerCase();
-    entries = entries.filter((e) => {
-      const hp = hostPort(urlOf(e)).toLowerCase();
-      const hn = domainOf(urlOf(e)).toLowerCase();
-      return hp === n || hn === n || hp.startsWith(n) || hn.startsWith(n);
-    });
+    entries = entries.filter((entry) => matchesHost(urlOf(entry), n));
   }
   const parsed = entries
     .map((entry, i) => ({ i, entry, t: Date.parse(startedDateTime(entry)) }))
@@ -74,11 +72,7 @@ export function dependencyTree(data, host) {
   let entries = getEntries(data);
   if (host) {
     const n = String(host).toLowerCase();
-    entries = entries.filter((e) => {
-      const hp = hostPort(urlOf(e)).toLowerCase();
-      const hn = domainOf(urlOf(e)).toLowerCase();
-      return hp === n || hn === n || hp.startsWith(n) || hn.startsWith(n);
-    });
+    entries = entries.filter((entry) => matchesHost(urlOf(entry), n));
   }
   const nodes = new Map();
   const byUrl = new Map();
@@ -146,78 +140,233 @@ export function analyzeGraphQL(data) {
   };
 }
 
-export function generateOpenApi(data) {
-  const { apiEndpoints } = extractEndpoints(data);
-  const byDomain = new Map();
-  const samples = new Map();
-  for (const e of apiEndpoints) {
-    if (!byDomain.has(e.domain)) byDomain.set(e.domain, []);
-    byDomain.get(e.domain).push(e);
-    if (e.requestStructure || e.responseStructure) {
-      const path = "/" + String(e.path).replace(/^\//, "").replace(/:id/g, "{id}");
-      const req = e.requestStructure ? extractJsonStructure(e.requestStructure, 2) : null;
-      const res = e.responseStructure ? extractJsonStructure(e.responseStructure, 2) : null;
-      samples.set(`${e.method} ${path}`, { requestStructure: req, responseStructure: res });
+function normalizeApiPath(value) {
+  const idSegment = /^(?:0|[1-9]\d*)$|^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$|^(?:[0-9a-f]{16,})$/i;
+  return String(value || "")
+    .split("/")
+    .map((segment) => (idSegment.test(segment) ? ":id" : segment))
+    .join("/");
+}
+
+function parseJsonBody(value) {
+  if (value == null || value === "") return undefined;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+}
+
+function schemaOf(value, depth = 0) {
+  if (depth > 8) return {};
+  if (value === null) return { type: "null" };
+  if (Array.isArray(value)) {
+    const samples = value.slice(0, 20).map((item) => schemaOf(item, depth + 1));
+    const unique = new Map(samples.map((schema) => [JSON.stringify(schema), schema]));
+    return {
+      type: "array",
+      items: unique.size === 1 ? [...unique.values()][0] : { oneOf: [...unique.values()] },
+    };
+  }
+  if (typeof value === "object") {
+    const properties = {};
+    for (const [key, item] of Object.entries(value)) properties[key] = schemaOf(item, depth + 1);
+    return {
+      type: "object",
+      properties,
+      ...(Object.keys(properties).length ? { required: Object.keys(properties) } : {}),
+    };
+  }
+  if (typeof value === "integer") return { type: "integer" };
+  if (typeof value === "number") return { type: "number" };
+  if (typeof value === "boolean") return { type: "boolean" };
+  return { type: "string" };
+}
+
+function mediaTypeOf(entry, side, body) {
+  const header = getHeaderValue(entry, side, "content-type");
+  if (header) return String(header).split(";")[0].trim().toLowerCase();
+  return parseJsonBody(body) !== undefined ? "application/json" : "text/plain";
+}
+
+function endpointSamples(entries, endpoint) {
+  return entries.filter((entry) =>
+    entry &&
+    methodOf(entry) === endpoint.method &&
+    domainOf(urlOf(entry)) === endpoint.domain &&
+    normalizeApiPath(new URL(urlOf(entry)).pathname) === endpoint.path
+  );
+}
+
+function serverUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function operationParameters(path, samples) {
+  const parameters = [...path.matchAll(/\{([^}]+)\}/g)].map((match) => ({
+    name: match[1],
+    in: "path",
+    required: true,
+    schema: { type: "string" },
+  }));
+  const queryStats = new Map();
+
+  for (const entry of samples) {
+    let parsed;
+    try {
+      parsed = new URL(urlOf(entry));
+    } catch {
+      continue;
+    }
+    for (const [name, value] of parsed.searchParams) {
+      if (!queryStats.has(name)) queryStats.set(name, { count: 0, example: value });
+      queryStats.get(name).count += 1;
     }
   }
-  const servers = [...byDomain.keys()].map((d) => ({ url: `https://${d}` }));
-  const paths = {};
-  const opIdSeen = new Set();
-  for (const [, eps] of byDomain) {
-    for (const e of eps) {
-      const path = "/" + String(e.path).replace(/^\//, "").replace(/:id/g, "{id}");
-      paths[path] = paths[path] || {};
-      const method = e.method.toLowerCase();
-      let opId = `${method}_${path.replace(/[^a-zA-Z0-9]/g, "_").replace(/_+/g, "_").replace(/^_/, "")}`;
-      let n = 1;
-      while (opIdSeen.has(opId)) opId = `${opId}_${n++}`;
-      opIdSeen.add(opId);
-      const op = {
-        operationId: opId,
-        summary: `${e.method} ${e.path}`,
-        responses: { "200": { description: "Successful response" } },
-      };
-      if (path.includes("{")) {
-        const params = [...path.matchAll(/{([^}]+)}/g)].map((m) => ({
-          name: m[1],
-          in: "path",
-          required: true,
-          schema: { type: "string" },
-        }));
-        op.parameters = params;
+
+  for (const [name, stats] of queryStats) {
+    parameters.push({
+      name,
+      in: "query",
+      required: stats.count === samples.length && samples.length > 0,
+      schema: { type: "string" },
+      example: stats.example,
+    });
+  }
+  return parameters;
+}
+
+function requestBodySpec(samples) {
+  const content = {};
+  for (const entry of samples) {
+    const body = postBody(entry);
+    if (body == null || body === "") continue;
+    const parsed = parseJsonBody(body);
+    const mediaType = mediaTypeOf(entry, "request", body);
+    if (!content[mediaType]) {
+      content[mediaType] = parsed === undefined
+        ? { schema: { type: "string" }, example: body }
+        : { schema: schemaOf(parsed), example: parsed };
+    }
+  }
+  return Object.keys(content).length ? { required: false, content } : undefined;
+}
+
+function responseSpecs(samples) {
+  const responses = new Map();
+  for (const entry of samples) {
+    const status = statusOf(entry) || "default";
+    const body = responseBody(entry);
+    if (!responses.has(status)) responses.set(status, { description: status === "default" ? "Response status not recorded" : "Observed response" });
+    if (body == null || body === "") continue;
+    const mediaType = mediaTypeOf(entry, "response", body);
+    const parsed = parseJsonBody(body);
+    const response = responses.get(status);
+    response.content ||= {};
+    if (!response.content[mediaType]) {
+      response.content[mediaType] = parsed === undefined
+        ? { schema: { type: "string" }, example: body }
+        : { schema: schemaOf(parsed), example: parsed };
+    }
+  }
+  return Object.fromEntries(responses);
+}
+
+function securityFor(samples) {
+  const schemes = {};
+  const required = [];
+  for (const entry of samples) {
+    for (const header of requestHeaders(entry)) {
+      const name = String(header?.name || "").toLowerCase();
+      const value = String(header?.value || "");
+      if (name === "authorization" && /^bearer\s/i.test(value)) {
+        schemes.bearerAuth = { type: "http", scheme: "bearer" };
+        required.push({ bearerAuth: [] });
+      } else if (name === "authorization" && /^basic\s/i.test(value)) {
+        schemes.basicAuth = { type: "http", scheme: "basic" };
+        required.push({ basicAuth: [] });
+      } else if (/^(x-api-key|x-auth-token)$/.test(name)) {
+        const key = name === "x-api-key" ? "apiKeyAuth" : "tokenHeaderAuth";
+        schemes[key] = { type: "apiKey", in: "header", name: header.name };
+        required.push({ [key]: [] });
       }
-      if (e.method !== "GET" && e.method !== "HEAD" && e.method !== "DELETE") {
-        const sampleKey = `${e.method} ${path}`;
-        const sample = samples.get(sampleKey);
-        op.requestBody = {
-          content: {
-            "application/json": {
-              schema: { type: "object" },
-              ...(sample?.requestStructure ? { example: sample.requestStructure } : {}),
-            },
-          },
-        };
-      }
-      const sampleKey = `${e.method} ${path}`;
-      const sample = samples.get(sampleKey);
-      if (sample?.responseStructure) {
-        op.responses["200"].content = {
-          "application/json": {
-            schema: { type: "object" },
-            example: sample.responseStructure,
-          },
-        };
-      }
-      paths[path][method] = op;
     }
   }
   return {
+    schemes,
+    required: [...new Map(required.map((item) => [JSON.stringify(item), item])).values()],
+  };
+}
+
+export function generateOpenApi(data) {
+  const endpoints = extractEndpoints(data).apiEndpoints;
+  const entries = getEntries(data);
+  const paths = {};
+  const servers = new Map();
+  const security = securityFor(entries);
+
+  for (const endpoint of endpoints) {
+    const samples = endpointSamples(entries, endpoint);
+    if (!samples.length) continue;
+    const routePath = "/" + String(endpoint.path).replace(/^\//, "").replace(/:id/g, "{id}");
+    const method = endpoint.method.toLowerCase();
+    const origins = [...new Set(samples.map((entry) => serverUrl(urlOf(entry))).filter(Boolean))];
+
+    for (const origin of origins) servers.set(origin, { url: origin });
+    const operation = {
+      operationId: method + "_" + routePath.replace(/[^a-zA-Z0-9]/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, ""),
+      summary: endpoint.method + " " + endpoint.path,
+      tags: [endpoint.domain],
+      parameters: operationParameters(routePath, samples),
+      responses: responseSpecs(samples),
+      ...(origins.length ? { servers: origins.map((url) => ({ url })) } : {}),
+    };
+
+    const requestBody = requestBodySpec(samples);
+    if (requestBody && !["get", "head"].includes(method)) operation.requestBody = requestBody;
+    if (security.required.length) {
+      const observed = security.required.filter((item) => {
+        const key = Object.keys(item)[0];
+        return samples.some((entry) => requestHeaders(entry).some((header) => {
+          const name = String(header?.name || "").toLowerCase();
+          return (key === "bearerAuth" || key === "basicAuth") ? name === "authorization" :
+            key === "apiKeyAuth" ? name === "x-api-key" : name === "x-auth-token";
+        }));
+      });
+      if (observed.length) operation.security = observed;
+    }
+
+    paths[routePath] ||= {};
+    if (!paths[routePath][method]) {
+      paths[routePath][method] = operation;
+    } else {
+      const current = paths[routePath][method];
+      current.tags = [...new Set([...current.tags, endpoint.domain])];
+      current.servers = [...new Map([...(current.servers || []), ...operation.servers].map((server) => [server.url, server])).values()];
+      Object.assign(current.responses, operation.responses);
+    }
+  }
+
+  const tagNames = [...new Set(endpoints.map((endpoint) => endpoint.domain))];
+  const components = Object.keys(security.schemes).length
+    ? { securitySchemes: security.schemes }
+    : undefined;
+
+  return {
     openapi: "3.1.0",
-    info: { title: "HAR Export", version: "1.0.0" },
-    servers,
+    info: { title: "HAR API", version: "1.0.0" },
+    servers: [...servers.values()],
+    tags: tagNames.map((name) => ({ name })),
+    ...(components ? { components } : {}),
     paths,
   };
 }
+
 
 export function describeHar(data) {
   const entries = getEntries(data);
