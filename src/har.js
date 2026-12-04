@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { URL } from "node:url";
 
 const HAR_CACHE_DIR = path.join(os.homedir(), ".cache", "har");
@@ -37,10 +38,12 @@ function loadIndex() {
 
 function saveIndex() {
   ensureCacheDirs();
+  const temporary = `${INDEX_PATH}.${randomUUID()}.tmp`;
   try {
-    fs.writeFileSync(INDEX_PATH, JSON.stringify(indexCache, null, 2), "utf-8");
+    fs.writeFileSync(temporary, JSON.stringify(indexCache, null, 2), { encoding: "utf-8", mode: 0o600, flag: "wx" });
+    fs.renameSync(temporary, INDEX_PATH);
   } catch {
-    // ignore index write errors
+    if (fs.existsSync(temporary)) fs.rmSync(temporary, { force: true });
   }
 }
 
@@ -61,21 +64,30 @@ export function clearHarCache() {
   harCache.clear();
 }
 
-export function loadHar(path) {
-  const stat = fs.statSync(path);
-  const key = `${path}:${stat.size}:${stat.mtimeMs}`;
+export function loadHar(filePath) {
+  if (typeof filePath !== "string" || !filePath.trim()) throw new HarError("HAR path is required");
+  let resolved;
+  let stat;
+  try {
+    resolved = fs.realpathSync(filePath);
+    stat = fs.statSync(resolved);
+  } catch {
+    throw new HarError(`HAR file not found: ${filePath}`);
+  }
+  if (!stat.isFile()) throw new HarError(`HAR path is not a file: ${filePath}`);
+  const key = `${resolved}:${stat.size}:${stat.mtimeMs}`;
   const cached = harCache.get(key);
   if (cached) return cached;
 
   if (!fs.existsSync(path)) {
-    throw new HarError(`HAR file not found: ${path}`);
+    throw new HarError(`HAR file not found: ${filePath}`);
   }
   if (stat.size === 0) {
-    throw new HarError(`HAR file is empty: ${path}`);
+    throw new HarError(`HAR file is empty: ${filePath}`);
   }
   let data;
   try {
-    data = JSON.parse(fs.readFileSync(path, "utf-8"));
+    data = JSON.parse(fs.readFileSync(resolved, "utf-8"));
   } catch (err) {
     throw new HarError(`Invalid JSON in HAR file: ${err.message}`);
   }
@@ -167,12 +179,22 @@ function detectGraphQLBasic(entries) {
 
 export function backupPath(filePath) {
   ensureCacheDirs();
-  const base = path.basename(filePath);
-  return path.join(BACKUP_DIR, `${base}.bak`);
+  const base = path.basename(filePath).replace(/[^a-zA-Z0-9._-]/g, "_");
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  return path.join(BACKUP_DIR, `${base}.${stamp}.${randomUUID()}.bak`);
 }
 
-export function saveHar(path, data) {
-  fs.writeFileSync(path, JSON.stringify(data, null, 2), "utf-8");
+export function saveHar(filePath, data) {
+  const resolved = path.resolve(filePath);
+  const directory = path.dirname(resolved);
+  const temporary = path.join(directory, `.${path.basename(resolved)}.${randomUUID()}.tmp`);
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(data, null, 2), { encoding: "utf-8", mode: 0o600, flag: "wx" });
+    fs.renameSync(temporary, resolved);
+  } catch (error) {
+    if (fs.existsSync(temporary)) fs.rmSync(temporary, { force: true });
+    throw error;
+  }
 }
 
 export function getEntries(data) {
