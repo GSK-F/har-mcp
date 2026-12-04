@@ -195,6 +195,8 @@ test("JavaScript multipart generators read file contents instead of appending pa
   ]);
   const browserCode = generateCode(data, 0, "javascript", "fetch");
   const nodeCode = generateCode(data, 0, "nodejs", "fetch");
+  const axiosCode = generateCode(data, 0, "javascript", "axios");
+  const nodeAxiosCode = generateCode(data, 0, "nodejs", "axios");
   assert.match(browserCode, /document\.querySelector\("input\[type=file\]"\)\.files\[0\]/);
   assert.match(nodeCode, /fs\.readFileSync/);
   assert.doesNotMatch(browserCode, /form\.append\("avatar", "\/tmp\/avatar\.png"/);
