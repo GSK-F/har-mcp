@@ -151,7 +151,7 @@ export function generateOpenApi(data) {
   const entries = getEntries(data);
   const operations = new Map();
   const servers = new Map();
-  const idSegment = /^(?:0|[1-9]\\d*)$|^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$|^(?:[0-9a-f]{16,})$/i;
+  const idSegment = /^(?:0|[1-9][0-9]*)$|^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$|^(?:[0-9a-f]{16,})$/i;
   for (const entry of entries) {
     let url;
     try {
