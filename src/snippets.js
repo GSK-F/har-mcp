@@ -131,12 +131,12 @@ function cLibcurl(ctx) {
       lines.push("    fclose(body_file);");
       lines.push("    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body);");
       lines.push("    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)body_size);");
-      lines.push("    free(body);");
     } else {
       lines.push(`    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, ${JSON.stringify(ctx.bodyText)});`);
     }
   }
   lines.push("    CURLcode res = curl_easy_perform(curl);");
+  if (ctx.hasBody && ctx.isBinary) lines.push("    free(body);");
   lines.push("    curl_easy_cleanup(curl);");
   lines.push("  }");
   lines.push("  return 0;");
