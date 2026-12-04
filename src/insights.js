@@ -35,7 +35,7 @@ export function timeline(data, opts = {}) {
     entries = entries.filter((e) => {
       const hp = hostPort(urlOf(e)).toLowerCase();
       const hn = domainOf(urlOf(e)).toLowerCase();
-      return hp === n || hn === n || hp.startsWith(n) || hn.startsWith(n);
+      return hp === n || hn === n;
     });
   }
   const parsed = entries
