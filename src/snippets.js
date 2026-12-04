@@ -407,18 +407,23 @@ function javaUnirest(ctx) {
   const lines = [
     "import kong.unirest.Unirest;",
     "import kong.unirest.HttpResponse;",
+    "import java.nio.file.Files;",
+    "import java.nio.file.Path;",
     "",
     "public class Main {",
-    "  public static void main(String[] args) {",
-    `    HttpResponse<String> response = Unirest.request(${JSON.stringify(ctx.method)}, ${JSON.stringify(ctx.url)})`,
+    "  public static void main(String[] args) throws Exception {",
+    `    var request = Unirest.request(${JSON.stringify(ctx.method)}, ${JSON.stringify(ctx.url)})`,
   ];
-  for (const [n, v] of Object.entries(ctx.headers)) {
-    lines.push(`      .header(${JSON.stringify(n)}, ${JSON.stringify(v)})`);
+  for (const [name, value] of Object.entries(ctx.headers)) {
+    lines.push(`      .header(${JSON.stringify(name)}, ${JSON.stringify(value)})`);
   }
   if (ctx.hasBody) {
-    lines.push(`      .body(${JSON.stringify(ctx.bodyText)})`);
+    lines.push(ctx.isBinary
+      ? `      .body(Files.readAllBytes(Path.of(${JSON.stringify(BINARY_PATH)})))`
+      : `      .body(${JSON.stringify(ctx.bodyText)})`);
   }
-  lines.push("      .asString();");
+  lines.push("      ;");
+  lines.push("    HttpResponse<String> response = request.asString();");
   lines.push("    System.out.println(response.getBody());");
   lines.push("  }");
   lines.push("}");
@@ -651,7 +656,7 @@ function phpCurl(ctx) {
 }
 
 function phpGuzzle(ctx) {
-  const lines = ["<?php", "require 'vendor/autoload.php';", "use GuzzleHttp\\Client;", ""];
+  const lines = ["<?php", "use GuzzleHttp\\Client;", "require 'vendor/autoload.php';", ""];
   lines.push("$client = new Client();");
   lines.push("$response = $client->request(");
   lines.push(`  ${phpStr(ctx.method)},`);
@@ -1195,7 +1200,7 @@ function jsAxiosMultipart(ctx, target) {
     ctx.fields.forEach((field, index) => {
       if (field.fileName) {
         const fileVar = "file" + index;
-        lines.push(`const input${index} = document.querySelector("input[type=file][name=\\" + CSS.escape(${JSON.stringify(field.name)}) + \"]");`);
+        lines.push(`const input${index} = document.querySelector('input[type="file"][name="' + CSS.escape(${JSON.stringify(field.name)}) + '"]');`);
         lines.push(`const ${fileVar} = input${index}?.files?.[0];`);
         lines.push(`if (!${fileVar}) throw new Error(${JSON.stringify("Select the file for field " + field.name)});`);
         lines.push(`data.append(${JSON.stringify(field.name)}, ${fileVar}, ${JSON.stringify(basename(field.fileName))});`);
@@ -1257,7 +1262,7 @@ function jsJqueryMultipart(ctx) {
   ctx.fields.forEach((field, index) => {
     if (field.fileName) {
       const fileVar = "file" + index;
-      lines.push(`const input${index} = document.querySelector("input[type=file][name=" + CSS.escape(${JSON.stringify(field.name)}) + "]");`);
+      lines.push(`const input${index} = document.querySelector('input[type="file"][name="' + CSS.escape(${JSON.stringify(field.name)}) + '"]');`);
       lines.push(`const ${fileVar} = input${index}?.files?.[0];`);
       lines.push(`if (!${fileVar}) throw new Error(${JSON.stringify("Select the file for field " + field.name)});`);
       lines.push(`form.append(${JSON.stringify(field.name)}, ${fileVar}, ${JSON.stringify(basename(field.fileName))});`);
@@ -1405,8 +1410,8 @@ function phpCurlMultipart(ctx) {
 function phpGuzzleMultipart(ctx) {
   const lines = [
     "<?php",
-    "require 'vendor/autoload.php';",
     "use GuzzleHttp\\Client;",
+    "require 'vendor/autoload.php';",
     "",
     "$client = new Client();",
   ];
