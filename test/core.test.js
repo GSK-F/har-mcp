@@ -1,9 +1,12 @@
 import test from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import assert from "node:assert/strict";
 import { detectIssues, findSecrets, listRequests, searchRequests } from "../src/analyze.js";
 import { compareHar } from "../src/compare.js";
 import { generateOpenApi } from "../src/insights.js";
-import { loadHar } from "../src/har.js";
+import { loadHar, loadHarWithIndex } from "../src/har.js";
 import { generateCode } from "../src/snippets.js";
 
 function entry(url, options = {}) {
@@ -142,4 +145,36 @@ test("Python request generation emits Python booleans and null values", () => {
   const code = generateCode(data, 0, "python", "requests");
   assert.match(code, /"enabled": True/);
   assert.match(code, /"missing": None/);
+});
+
+test("workspace GraphQL detection includes JSON body operations", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "har-mcp-"));
+  const filePath = path.join(directory, "capture.har");
+  const data = har([
+    entry("https://api.example.com/rpc", {
+      method: "POST",
+      requestHeaders: [{ name: "Content-Type", value: "application/json" }],
+      requestBody: JSON.stringify({ query: "query Profile { me { id } }" }),
+    }),
+  ]);
+  try {
+    fs.writeFileSync(filePath, JSON.stringify(data));
+    const { index } = loadHarWithIndex(filePath);
+    assert.equal(index.hasGraphQL, true);
+    assert.equal(index.graphqlCount, 1);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("detectIssues reports CORS origin mismatches", () => {
+  const data = har([
+    entry("https://api.example.com/private", {
+      requestHeaders: [{ name: "Origin", value: "https://app.example.com" }],
+      responseHeaders: [{ name: "Access-Control-Allow-Origin", value: "https://other.example.com" }],
+    }),
+  ]);
+  const result = detectIssues(data);
+  assert.equal(result.issues.cors.length, 1);
+  assert.match(result.issues.cors[0].reason, /does not match/);
 });
