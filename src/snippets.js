@@ -1116,13 +1116,13 @@ function jsAxiosMultipart(ctx, target) {
     lines.push("");
     lines.push("const headers = new Headers();");
     for (const [n, v] of Object.entries(mpHeadersObj(ctx))) {
-      lines.push(`headers.append(${JSON.stringify(n)}, ${JSON.stringify(v)});`);
+      if (n.toLowerCase() !== "content-type") lines.push(`headers.append(${JSON.stringify(n)}, ${JSON.stringify(v)});`);
     }
     lines.push("");
     lines.push("const data = new FormData();");
     for (const f of ctx.fields) {
       if (f.fileName) {
-        lines.push(`data.append(${JSON.stringify(f.name)}, ${JSON.stringify(f.fileName)}, ${JSON.stringify(basename(f.fileName))});`);
+        lines.push(`data.append(${JSON.stringify(f.name)}, document.querySelector("input[type=file]").files[0], ${JSON.stringify(basename(f.fileName))});`);
       } else {
         lines.push(`data.append(${JSON.stringify(f.name)}, ${JSON.stringify(f.value)});`);
       }
