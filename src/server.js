@@ -445,7 +445,14 @@ export function createServer() {
         lines.push("```");
         lines.push("");
       }
-      return lines.join("\n");
+             if (res.newCookies.length) {
+         lines.push("### New cookies");
+         lines.push("```json");
+         lines.push(JSON.stringify(res.newCookies, null, 2));
+         lines.push("```");
+         lines.push("");
+       }
+       return lines.join("\n");
     })
   );
 
@@ -455,22 +462,25 @@ export function createServer() {
     { har_path: z.string().describe("Path to the .har file") },
     wrap(async ({ har_path }) => {
       const data = loadHar(har_path);
+      const entries = getEntries(data).filter(Boolean);
       const endpoints = extractEndpoints(data);
       const graphql = detectGraphQL(data);
       const secrets = findSecrets(data);
       const domains = groupByDomain(data);
       const issues = detectIssues(data);
+      const firstEntry = entries[0];
+      const lastEntry = entries.at(-1);
       const lines = [
-        `# HAR Summary`,
-        ``,
-        `- Requests: ${getEntries(data).length}`,
+        "# HAR Summary",
+        "",
+        `- Requests: ${entries.length}`,
         `- Unique endpoints: ${endpoints.total} (API-like: ${endpoints.apiEndpoints.length})`,
         `- Domains: ${domains.totalDomains}`,
         `- GraphQL operations: ${graphql.count}`,
         `- Potential secrets: ${secrets.count}`,
         `- Issues: ${issues.total} (errors: ${issues.issues.errors.length}, redirects: ${issues.issues.redirects.length}, CORS: ${issues.issues.cors.length})`,
-        `- Capture start: ${startedDateTime(getEntries(data)[0])}`,
-        `- Total duration: ${durationMs(getEntries(data)[getEntries(data).length - 1])}ms`,
+        `- Capture start: ${firstEntry ? startedDateTime(firstEntry) : "unknown"}`,
+        `- Total duration: ${lastEntry ? durationMs(lastEntry) : 0}ms`,
       ];
       return lines.join("\n");
     })
