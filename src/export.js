@@ -23,6 +23,17 @@ function safeHeaders(entry) {
   return out;
 }
 
+function pythonLiteral(value) {
+  if (value === null) return "None";
+  if (value === true) return "True";
+  if (value === false) return "False";
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "None";
+  if (Array.isArray(value)) return `[${value.map(pythonLiteral).join(", ")}]`;
+  if (typeof value === "object") return `{${Object.entries(value).map(([key, item]) => `${JSON.stringify(key)}: ${pythonLiteral(item)}`).join(", ")}}`;
+  return "None";
+}
+
 function parseJson(text) {
   if (text == null) return undefined;
   try {
@@ -54,10 +65,10 @@ export function generateCode(data, index, language = "python", framework = "requ
       const ind = "    ";
       lines.push(`${ind}method = ${JSON.stringify(method)}`);
       lines.push(`${ind}url = ${JSON.stringify(url)}`);
-      if (Object.keys(headers).length) lines.push(`${ind}headers = ${JSON.stringify(headers)}`);
+      if (Object.keys(headers).length) lines.push(`${ind}headers = ${pythonLiteral(headers)}`);
       let payload = "";
       if (reqJson !== undefined) {
-        lines.push(`${ind}payload = ${JSON.stringify(reqJson)}`);
+        lines.push(`${ind}payload = ${pythonLiteral(reqJson)}`);
         payload = ", json=payload";
       } else if (reqText != null) {
         lines.push(`${ind}payload = ${JSON.stringify(reqText)}`);
@@ -75,10 +86,10 @@ export function generateCode(data, index, language = "python", framework = "requ
       lines.push("import requests", "");
       lines.push(`method = ${JSON.stringify(method)}`);
       lines.push(`url = ${JSON.stringify(url)}`);
-      if (Object.keys(headers).length) lines.push(`headers = ${JSON.stringify(headers)}`);
+      if (Object.keys(headers).length) lines.push(`headers = ${pythonLiteral(headers)}`);
       let payload = "";
       if (reqJson !== undefined) {
-        lines.push(`payload = ${JSON.stringify(reqJson)}`);
+        lines.push(`payload = ${pythonLiteral(reqJson)}`);
         payload = ", json=payload";
       } else if (reqText != null) {
         lines.push(`payload = ${JSON.stringify(reqText)}`);
