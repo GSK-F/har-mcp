@@ -217,7 +217,7 @@ export function saveHar(filePath, data) {
   const resolved = fs.existsSync(filePath) ? fs.realpathSync(filePath) : path.resolve(filePath);
   const directory = path.dirname(resolved);
   const temporary = path.join(directory, `.${path.basename(resolved)}.${randomUUID()}.tmp`);
-  let mode = 0o600;
+  let mode;
   try {
     mode = fs.statSync(resolved).mode & 0o777;
   } catch {
