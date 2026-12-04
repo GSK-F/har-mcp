@@ -160,7 +160,7 @@ export function loadHarWithIndex(filePath) {
       const sd = startedDateTime(e);
       if (sd && (!firstStart || sd < firstStart)) firstStart = sd;
       try {
-        domainSet.add(new URL(urlOf(e)).host);
+        domainSet.add(new URL(urlOf(e)).hostname);
       } catch { /* ignore */ }
       try {
         hostSet.add(new URL(urlOf(e)).host);
@@ -187,15 +187,23 @@ export function loadHarWithIndex(filePath) {
 }
 
 function detectGraphQLBasic(entries) {
-  const ops = [];
-  for (const e of entries) {
-    const url = urlOf(e);
-    const ct = getHeaderValue(e, "request", "content-type") || "";
-    if (url.includes("graphql") || ct.toLowerCase().includes("graphql")) {
-      ops.push(e);
+  const operations = [];
+  for (const entry of entries) {
+    const url = urlOf(entry);
+    const contentType = (getHeaderValue(entry, "request", "content-type") || "").toLowerCase();
+    const body = postBody(entry);
+    let detected = /graphql/i.test(url) || contentType.includes("graphql");
+    if (body) {
+      try {
+        const parsed = JSON.parse(body);
+        detected ||= Boolean(parsed && (parsed.query || parsed.operationName || parsed.variables));
+      } catch {
+        detected ||= /\b(query|mutation|subscription)\b\s/i.test(body);
+      }
     }
+    if (detected) operations.push(entry);
   }
-  return ops;
+  return operations;
 }
 
 export function backupPath(filePath) {
