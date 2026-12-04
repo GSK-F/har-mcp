@@ -495,7 +495,7 @@ function jsFetch(ctx, target) {
     lines.push("const body = input?.files?.[0];");
     lines.push("if (!body) throw new Error('Select the request body file');");
   } else if (ctx.hasBody && ctx.isBinary) {
-    lines.push(`const body = fs.createReadStream(${JSON.stringify(BINARY_PATH)});`);
+    lines.push(`const body = fs.readFileSync(${JSON.stringify(BINARY_PATH)});`);
   } else if (ctx.hasBody) {
     lines.push(`const body = ${JSON.stringify(ctx.bodyText)};`);
   }
@@ -1195,7 +1195,7 @@ function jsAxiosMultipart(ctx, target) {
     ctx.fields.forEach((field, index) => {
       if (field.fileName) {
         const fileVar = "file" + index;
-        lines.push(`const input${index} = document.querySelector("input[type=file][name=" + CSS.escape(${JSON.stringify(field.name)}) + "]");`);
+        lines.push(`const input${index} = document.querySelector("input[type=file][name=\\" + CSS.escape(${JSON.stringify(field.name)}) + \"]");`);
         lines.push(`const ${fileVar} = input${index}?.files?.[0];`);
         lines.push(`if (!${fileVar}) throw new Error(${JSON.stringify("Select the file for field " + field.name)});`);
         lines.push(`data.append(${JSON.stringify(field.name)}, ${fileVar}, ${JSON.stringify(basename(field.fileName))});`);
@@ -1228,7 +1228,7 @@ function jsFetchMultipart(ctx, target) {
       lines.push(`form.append(${JSON.stringify(field.name)}, new Blob([fs.readFileSync(${JSON.stringify(field.fileName)})], { type: ${JSON.stringify(field.contentType || "application/octet-stream")} }), ${JSON.stringify(basename(field.fileName))});`);
     } else if (field.fileName) {
       const fileVar = "file" + index;
-      lines.push(`const input${index} = document.querySelector("input[type=file][name=" + CSS.escape(${JSON.stringify(field.name)}) + "]");`);
+      lines.push(`const input${index} = document.querySelector("input[type=file][name=\\" + CSS.escape(${JSON.stringify(field.name)}) + \"]");`);
       lines.push(`const ${fileVar} = input${index}?.files?.[0];`);
       lines.push(`if (!${fileVar}) throw new Error(${JSON.stringify("Select the file for field " + field.name)});`);
       lines.push(`form.append(${JSON.stringify(field.name)}, ${fileVar}, ${JSON.stringify(basename(field.fileName))});`);
@@ -1366,7 +1366,7 @@ function nodeRequestMultipart(ctx) {
 }
 
 function nodeUnirestMultipart(ctx) {
-  const lines = ["const unirest = require('unirest');", "const fs = require('node:fs');"];
+  const lines = ["const unirest = require('unirest');"];
   lines.push(`const request = unirest(${JSON.stringify(ctx.method)}, ${JSON.stringify(ctx.url)});`);
   for (const [name, value] of Object.entries(mpHeadersObj(ctx))) {
     lines.push(`request.headers({ ${JSON.stringify(name)}: ${JSON.stringify(value)} });`);
