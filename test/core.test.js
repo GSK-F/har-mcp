@@ -178,3 +178,24 @@ test("detectIssues reports CORS origin mismatches", () => {
   assert.equal(result.issues.cors.length, 1);
   assert.match(result.issues.cors[0].reason, /does not match/);
 });
+
+test("JavaScript multipart generators read file contents instead of appending paths", () => {
+  const data = har([
+    {
+      request: {
+        method: "POST",
+        url: "https://api.example.com/upload",
+        headers: [{ name: "Content-Type", value: "multipart/form-data; boundary=abc" }],
+        postData: {
+          params: [{ name: "avatar", fileName: "/tmp/avatar.png", contentType: "image/png" }],
+        },
+      },
+      response: { status: 200, headers: [], content: {} },
+    },
+  ]);
+  const browserCode = generateCode(data, 0, "javascript", "fetch");
+  const nodeCode = generateCode(data, 0, "nodejs", "fetch");
+  assert.match(browserCode, /document\.querySelector\("input\[type=file\]"\)\.files\[0\]/);
+  assert.match(nodeCode, /fs\.readFileSync/);
+  assert.doesNotMatch(browserCode, /form\.append\("avatar", "\/tmp\/avatar\.png"/);
+});
