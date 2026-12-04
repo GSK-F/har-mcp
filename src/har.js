@@ -79,9 +79,6 @@ export function loadHar(filePath) {
   const cached = harCache.get(key);
   if (cached) return cached;
 
-  if (!fs.existsSync(path)) {
-    throw new HarError(`HAR file not found: ${filePath}`);
-  }
   if (stat.size === 0) {
     throw new HarError(`HAR file is empty: ${filePath}`);
   }
