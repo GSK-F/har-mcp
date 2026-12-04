@@ -147,76 +147,143 @@ export function analyzeGraphQL(data) {
 }
 
 export function generateOpenApi(data) {
-  const { apiEndpoints } = extractEndpoints(data);
-  const byDomain = new Map();
-  const samples = new Map();
-  for (const e of apiEndpoints) {
-    if (!byDomain.has(e.domain)) byDomain.set(e.domain, []);
-    byDomain.get(e.domain).push(e);
-    if (e.requestStructure || e.responseStructure) {
-      const path = "/" + String(e.path).replace(/^\//, "").replace(/:id/g, "{id}");
-      const req = e.requestStructure ? extractJsonStructure(e.requestStructure, 2) : null;
-      const res = e.responseStructure ? extractJsonStructure(e.responseStructure, 2) : null;
-      samples.set(`${e.method} ${path}`, { requestStructure: req, responseStructure: res });
+  const entries = getEntries(data);
+  const operations = new Map();
+  const servers = new Map();
+  for (const entry of entries) {
+    let url;
+    try {
+      url = new URL(urlOf(entry));
+    } catch {
+      continue;
     }
+    if (!["http:", "https:"].includes(url.protocol)) continue;
+    const method = methodOf(entry).toLowerCase();
+    const path = url.pathname.replace(/(^|\/)\d+(?=\/|$)/g, "$1{id}");
+    const key = `${method} ${path}`;
+    const serverUrl = url.origin;
+    servers.set(serverUrl, { url: serverUrl });
+    if (!operations.has(key)) operations.set(key, { method, path, entries: new Map(), servers: new Set() });
+    const operation = operations.get(key);
+    operation.servers.add(serverUrl);
+    if (!operation.entries.has(serverUrl)) operation.entries.set(serverUrl, []);
+    operation.entries.get(serverUrl).push(entry);
   }
-  const servers = [...byDomain.keys()].map((d) => ({ url: `https://${d}` }));
   const paths = {};
-  const opIdSeen = new Set();
-  for (const [, eps] of byDomain) {
-    for (const e of eps) {
-      const path = "/" + String(e.path).replace(/^\//, "").replace(/:id/g, "{id}");
-      paths[path] = paths[path] || {};
-      const method = e.method.toLowerCase();
-      let opId = `${method}_${path.replace(/[^a-zA-Z0-9]/g, "_").replace(/_+/g, "_").replace(/^_/, "")}`;
-      let n = 1;
-      while (opIdSeen.has(opId)) opId = `${opId}_${n++}`;
-      opIdSeen.add(opId);
-      const op = {
-        operationId: opId,
-        summary: `${e.method} ${e.path}`,
-        responses: { "200": { description: "Successful response" } },
-      };
-      if (path.includes("{")) {
-        const params = [...path.matchAll(/{([^}]+)}/g)].map((m) => ({
-          name: m[1],
-          in: "path",
-          required: true,
-          schema: { type: "string" },
-        }));
-        op.parameters = params;
+  const operationIds = new Set();
+  for (const operation of operations.values()) {
+    const pathItem = paths[operation.path] || (paths[operation.path] = {});
+    const samples = [...operation.entries.values()].flat();
+    const statuses = new Map();
+    const queryParamsByName = new Map();
+    let requestSample;
+    let responseSample;
+    let requestContentType;
+    let hasAuth = false;
+    for (const entry of samples) {
+      const status = String(statusOf(entry) || "default");
+      if (!statuses.has(status)) statuses.set(status, entry);
+      const url = new URL(urlOf(entry));
+      for (const [name, value] of url.searchParams) {
+        if (!queryParamsByName.has(name)) queryParamsByName.set(name, value);
       }
-      if (e.method !== "GET" && e.method !== "HEAD" && e.method !== "DELETE") {
-        const sampleKey = `${e.method} ${path}`;
-        const sample = samples.get(sampleKey);
-        op.requestBody = {
-          content: {
-            "application/json": {
-              schema: { type: "object" },
-              ...(sample?.requestStructure ? { example: sample.requestStructure } : {}),
-            },
-          },
-        };
+      const body = postBody(entry);
+      if (body != null && requestSample === undefined) {
+        requestSample = safeJson(body);
+        requestContentType = getHeaderValue(entry, "request", "content-type") || "text/plain";
       }
-      const sampleKey = `${e.method} ${path}`;
-      const sample = samples.get(sampleKey);
-      if (sample?.responseStructure) {
-        op.responses["200"].content = {
-          "application/json": {
-            schema: { type: "object" },
-            example: sample.responseStructure,
-          },
-        };
+      const response = responseBody(entry);
+      if (response != null && responseSample === undefined) responseSample = safeJson(response);
+      if (requestHeaders(entry).some((header) => /authorization|api[-_]?key|token|cookie|session/i.test(String(header.name || "")))) {
+        hasAuth = true;
       }
-      paths[path][method] = op;
     }
+    const operationIdBase = `${operation.method}_${operation.path.replace(/[^a-zA-Z0-9]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "")}`;
+    let operationId = operationIdBase || operation.method;
+    let suffix = 2;
+    while (operationIds.has(operationId)) operationId = `${operationIdBase}_${suffix++}`;
+    operationIds.add(operationId);
+    const parameters = [
+      ...[...operation.path.matchAll(/\{([^}]+)\}/g)].map((match) => ({
+        name: match[1],
+        in: "path",
+        required: true,
+        schema: { type: "string" },
+      })),
+      ...[...queryParamsByName].map(([name]) => ({
+        name,
+        in: "query",
+        required: false,
+        schema: { type: "string" },
+      })),
+    ];
+    const responses = {};
+    for (const [status, entry] of statuses) {
+      const body = responseBody(entry);
+      const contentType = getHeaderValue(entry, "response", "content-type");
+      const response = { description: entry?.response?.statusText || (status === "default" ? "Response" : `HTTP ${status}`) };
+      if (body != null) {
+        response.content = {
+          [contentType?.split(";")[0] || "application/octet-stream"]: {
+            schema: jsonSchema(safeJson(body)),
+            example: safeJson(body),
+          },
+        };
+      }
+      responses[status] = response;
+    }
+    const op = {
+      operationId,
+      summary: `${operation.method.toUpperCase()} ${operation.path}`,
+      servers: [...operation.servers].sort().map((url) => ({ url })),
+      responses: Object.keys(responses).length ? responses : { default: { description: "No response captured" } },
+    };
+    if (parameters.length) op.parameters = parameters;
+    if (requestSample !== undefined && !["get", "head"].includes(operation.method)) {
+      op.requestBody = {
+        required: true,
+        content: {
+          [requestContentType?.split(";")[0] || "application/json"]: {
+            schema: jsonSchema(requestSample),
+            example: requestSample,
+          },
+        },
+      };
+    }
+    if (hasAuth) op["x-auth-observed"] = true;
+    pathItem[operation.method] = op;
   }
   return {
     openapi: "3.1.0",
     info: { title: "HAR Export", version: "1.0.0" },
-    servers,
+    servers: [...servers.values()],
     paths,
   };
+}
+
+function safeJson(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
+function jsonSchema(value) {
+  if (value === null) return { type: "null" };
+  if (Array.isArray(value)) {
+    return { type: "array", items: value.length ? jsonSchema(value[0]) : {} };
+  }
+  if (typeof value === "object") {
+    return {
+      type: "object",
+      properties: Object.fromEntries(Object.entries(value).map(([key, item]) => [key, jsonSchema(item)])),
+    };
+  }
+  if (typeof value === "integer") return { type: "integer" };
+  if (typeof value === "number") return { type: "number" };
+  if (typeof value === "boolean") return { type: "boolean" };
+  return { type: "string" };
 }
 
 export function describeHar(data) {
