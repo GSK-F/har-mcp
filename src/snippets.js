@@ -35,13 +35,17 @@ function shellQuote(value) {
 }
 
 function cString(value) {
-  const escaped = String(value)
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\r/g, "\\r")
-    .replace(/\n/g, "\\n")
-    .replace(/\t/g, "\\t")
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, (char) => "\\" + char.charCodeAt(0).toString(8).padStart(3, "0"));
+  let escaped = "";
+  for (const character of String(value)) {
+    const code = character.charCodeAt(0);
+    if (character === "\\") escaped += "\\\\";
+    else if (character === '"') escaped += '\\"';
+    else if (character === "\r") escaped += "\\r";
+    else if (character === "\n") escaped += "\\n";
+    else if (character === "\t") escaped += "\\t";
+    else if (code < 32 || code === 127) escaped += "\\" + code.toString(8).padStart(3, "0");
+    else escaped += character;
+  }
   return '"' + escaped + '"';
 }
 
@@ -1233,7 +1237,7 @@ function jsFetchMultipart(ctx, target) {
       lines.push(`form.append(${JSON.stringify(field.name)}, new Blob([fs.readFileSync(${JSON.stringify(field.fileName)})], { type: ${JSON.stringify(field.contentType || "application/octet-stream")} }), ${JSON.stringify(basename(field.fileName))});`);
     } else if (field.fileName) {
       const fileVar = "file" + index;
-      lines.push(`const input${index} = document.querySelector("input[type=file][name=\\" + CSS.escape(${JSON.stringify(field.name)}) + \"]");`);
+      lines.push(`const input${index} = document.querySelector("input[type=file][name=" + CSS.escape(${JSON.stringify(field.name)}) + "]");`);
       lines.push(`const ${fileVar} = input${index}?.files?.[0];`);
       lines.push(`if (!${fileVar}) throw new Error(${JSON.stringify("Select the file for field " + field.name)});`);
       lines.push(`form.append(${JSON.stringify(field.name)}, ${fileVar}, ${JSON.stringify(basename(field.fileName))});`);
