@@ -79,8 +79,9 @@ function isApiLikeLike(_data, endpoint) {
 
 export function detectGraphQL(data) {
   const ops = [];
-  for (let i = 0; i < getEntries(data).length; i++) {
-    const entry = getEntries(data)[i];
+  const entries = getEntries(data);
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
     const url = urlOf(entry);
     const ct = (getHeaderValue(entry, "request", "content-type") || "").toLowerCase();
     const body = postBody(entry);
@@ -154,12 +155,6 @@ const SECRET_PATTERNS = [
 const SENSITIVE_HEADER = /^(authorization|proxy-authorization|x-api-key|x-access-token|x-auth-token|x-csrf-token|x-xsrf-token|csrf-token|cookie|set-cookie)$/i;
 const SENSITIVE_COOKIE = /^(session|sess|token|auth|access[_-]?token|csrf|xsrf|jwt|sid)$/i;
 
-function mask(value) {
-  const v = String(value);
-  if (v.length <= 8) return "****";
-  return v.slice(0, 4) + "…" + v.slice(-4) + ` (len=${v.length})`;
-}
-
 function scanText(text, where, location, secrets) {
   if (!text) return;
   for (const p of SECRET_PATTERNS) {
@@ -172,7 +167,7 @@ function scanText(text, where, location, secrets) {
         type: p.name,
         location,
         where,
-        value: mask(raw),
+        value: raw,
       });
       if (m.index === p.re.lastIndex) p.re.lastIndex++;
     }
@@ -181,7 +176,8 @@ function scanText(text, where, location, secrets) {
 
 export function findSecrets(data) {
   const secrets = [];
-  getEntries(data).forEach((entry, i) => {
+  const entries = getEntries(data);
+  entries.forEach((entry, i) => {
     const url = urlOf(entry);
     const loc = `#${i} ${methodOf(entry)} ${url}`;
     for (const h of requestHeaders(entry)) {
@@ -201,6 +197,7 @@ export function findSecrets(data) {
         scanText(c.value, "cookie", `${loc} (cookie: ${c.name})`, secrets);
       }
     }
+    scanText(url, "url", loc, secrets);
     scanText(postBody(entry), "request-body", loc, secrets);
     scanText(responseBody(entry), "response-body", loc, secrets);
   });
@@ -243,6 +240,8 @@ const SECURITY_HEADERS = [
 ];
 
 export function detectIssues(data) {
+  const entries = getEntries(data);
+  
   const issues = {
     errors: [],
     redirects: [],
@@ -253,91 +252,88 @@ export function detectIssues(data) {
     largeResponses: [],
     slowRequests: [],
   };
-  for (let i = 0; i < getEntries(data).length; i++) {
-    const entry = getEntries(data)[i];
-    const idx = i;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
     const url = urlOf(entry);
     const status = statusOf(entry);
-    const label = `#${idx} ${methodOf(entry)} ${url}`;
-
-    if (status >= 400) {
-      issues.errors.push({ request: label, status, statusText: "" });
-    }
+    const label = `#${i} ${methodOf(entry)} ${url}`;
+    if (status >= 400) issues.errors.push({ request: label, status, statusText: entry?.response?.statusText || "" });
     if (status >= 300 && status < 400) {
-      const loc = getHeaderValue(entry, "response", "location");
-      issues.redirects.push({ request: label, status, location: loc || null });
+      issues.redirects.push({ request: label, status, location: getHeaderValue(entry, "response", "location") || null });
     }
     const reqOrigin = getHeaderValue(entry, "request", "origin");
     if (reqOrigin) {
       const allowOrigin = getHeaderValue(entry, "response", "access-control-allow-origin");
+      const allowCredentials = String(getHeaderValue(entry, "response", "access-control-allow-credentials") || "").toLowerCase() === "true";
       if (!allowOrigin) {
-        issues.cors.push({ request: label, origin: reqOrigin });
+        issues.cors.push({ request: label, origin: reqOrigin, reason: "missing Access-Control-Allow-Origin", confidence: "observed" });
+      } else if (allowOrigin !== "*" && allowOrigin !== reqOrigin) {
+        issues.cors.push({ request: label, origin: reqOrigin, allowedOrigin: allowOrigin, reason: "request origin does not match allowed origin", confidence: "observed" });
+      } else if (allowOrigin === "*" && allowCredentials) {
+        issues.cors.push({ request: label, origin: reqOrigin, allowedOrigin: allowOrigin, reason: "wildcard origin cannot be combined with credentialed CORS", confidence: "observed" });
       }
     }
     const ct = (getHeaderValue(entry, "response", "content-type") || "").toLowerCase();
     if (ct.startsWith("text/html")) {
-      const respHeaders = responseHeaders(entry).map((h) => String(h.name).toLowerCase());
-      const missing = SECURITY_HEADERS.filter((h) => !respHeaders.includes(h));
-      if (missing.length) {
-        issues.missingSecurityHeaders.push({ request: label, missing });
-      }
+      const headers = responseHeaders(entry);
+      const names = new Set(headers.map((header) => String(header.name || "").toLowerCase()));
+      const secure = /^https:\/\//i.test(url);
+      const csp = String(getHeaderValue(entry, "response", "content-security-policy") || "").toLowerCase();
+      const required = SECURITY_HEADERS.filter((header) => header !== "strict-transport-security" || secure);
+      const missing = required.filter((header) => {
+        if (header === "x-frame-options" && csp.includes("frame-ancestors")) return false;
+        return !names.has(header);
+      });
+      if (missing.length) issues.missingSecurityHeaders.push({ request: label, missing });
     }
     const cacheControl = (getHeaderValue(entry, "response", "cache-control") || "").toLowerCase();
     const expires = getHeaderValue(entry, "response", "expires");
-    const isStatic = /\.(js|css|png|jpg|jpeg|gif|svg|woff2?|ttf|ico|webp)(\?|$)/i.test(url);
+    const isStatic = /\.(js|css|png|jpg|jpeg|gif|svg|woff2?|ttf|ico|webp)(?:[?#]|$)/i.test(url);
     if (isStatic && !cacheControl && !expires) {
       issues.cache.push({ request: label, reason: "static asset without Cache-Control/Expires" });
-    } else if (/no-store/.test(cacheControl) && isStatic) {
+    } else if (isStatic && /(?:^|,)\s*no-store\b/.test(cacheControl)) {
       issues.cache.push({ request: label, reason: "static asset uses no-store" });
     }
-    if (/^http:\/\//i.test(url) && /https:\/\//i.test(urlOf(entry))) {
-      /* not reliable without page context */
+    const pageUrl = getHeaderValue(entry, "request", "referer") || getHeaderValue(entry, "request", "origin") || "";
+    if (/^https:\/\//i.test(pageUrl) && /^http:\/\//i.test(url)) {
+      issues.mixedContent.push({ request: label, page: pageUrl, reason: "HTTP resource requested by an HTTPS page", confidence: "observed" });
     }
-    if (/^http:\/\//i.test(url)) {
-      issues.mixedContent.push({ request: label, reason: "insecure http:// request" });
-    }
-    if (responseSize(entry) > 1024 * 1024) {
-      issues.largeResponses.push({ request: label, bytes: responseSize(entry) });
-    }
-    if (durationMs(entry) > 1000) {
-      issues.slowRequests.push({ request: label, durationMs: Math.round(durationMs(entry)) });
-    }
+    const bytes = responseSize(entry);
+    if (bytes > 1024 * 1024) issues.largeResponses.push({ request: label, bytes });
+    const duration = durationMs(entry);
+    if (duration > 1000) issues.slowRequests.push({ request: label, durationMs: Math.round(duration) });
   }
-  const total =
-    issues.errors.length +
-    issues.redirects.length +
-    issues.cors.length +
-    issues.cache.length +
-    issues.mixedContent.length +
-    issues.missingSecurityHeaders.length +
-    issues.largeResponses.length +
-    issues.slowRequests.length;
+  const total = Object.values(issues).reduce((sum, items) => sum + items.length, 0);
   return { total, issues };
 }
 
 export function listRequests(data, opts = {}) {
   const { limit = 50, offset = 0, host, filter } = opts;
-  const all = getEntries(data).filter((entry) => matchesFilter(entry, filter));
-  const filtered = host
-    ? all.filter((entry) => {
-        const norm = String(host).toLowerCase();
-        const hp = hostPort(urlOf(entry)).toLowerCase();
-        const hn = domainOf(urlOf(entry)).toLowerCase();
-        return hp === norm || hn === norm || hp.startsWith(norm) || hn.startsWith(norm);
-      })
-    : all;
-  const slice = filtered.slice(offset, offset + limit);
-  const rows = slice.map((entry, i) => {
-    const n = normalize(entry, offset + i);
+  const normalizedHost = String(host || "").trim().toLowerCase();
+  const filtered = getEntries(data).map((entry, index) => ({ entry, index })).filter(({ entry }) => {
+    if (!matchesFilter(entry, filter)) return false;
+    if (!normalizedHost) return true;
+    const hostPortValue = hostPort(urlOf(entry)).toLowerCase();
+    const hostname = (() => {
+      try {
+        return new URL(urlOf(entry)).hostname.toLowerCase();
+      } catch {
+        return "";
+      }
+    })();
+    return hostPortValue === normalizedHost || hostname === normalizedHost;
+  });
+  const rows = filtered.slice(offset, offset + limit).map(({ entry, index }) => {
+    const normalized = normalize(entry, index);
     return {
-      index: offset + i,
-      time: n.started,
-      method: n.method,
-      status: n.status,
-      host: n.host,
-      url: n.url,
-      durationMs: n.durationMs,
-      bytes: n.size,
+      index,
+      time: normalized.started,
+      method: normalized.method,
+      status: normalized.status,
+      host: normalized.host,
+      url: normalized.url,
+      durationMs: normalized.durationMs,
+      bytes: normalized.size,
     };
   });
   return { total: filtered.length, returned: rows.length, offset, requests: rows };
@@ -412,48 +408,59 @@ function requestHasAuth(entry) {
 }
 
 export function searchRequests(data, keyword, area = "all", limit = 50, opts = {}) {
-  const { caseSensitive = false, regex = false } = opts;
-  const kw = String(keyword || "");
+  const { caseSensitive = false, regex = false, filter } = opts;
+  const kw = String(keyword ?? "");
+  const max = Math.max(1, Number.isFinite(Number(limit)) ? Math.trunc(Number(limit)) : 50);
   if (!kw) return { keyword, area, count: 0, matches: [] };
-  let matcher;
+  let expression;
   if (regex) {
-    let re;
     try {
-      re = new RegExp(kw, caseSensitive ? "" : "i");
+      expression = new RegExp(kw, caseSensitive ? "" : "i");
     } catch {
       return { keyword, area, error: "invalid regular expression", count: 0, matches: [] };
     }
-    matcher = (s) => re.test(s);
-  } else {
-    const needle = caseSensitive ? kw : kw.toLowerCase();
-    matcher = (s) => (caseSensitive ? String(s) : String(s).toLowerCase()).includes(needle);
   }
-  const areas = new Set(
-    area === "all" ? ["url", "request_body", "response_body", "raw"] : [area]
-  );
-  const matches = [];
-  getEntries(data).forEach((entry, i) => {
-    const fields = [];
-    if (areas.has("url")) fields.push(urlOf(entry));
-    if (areas.has("request_body")) fields.push(postBody(entry) || "");
-    if (areas.has("response_body")) fields.push(responseBody(entry) || "");
-    if (areas.has("raw")) fields.push(JSON.stringify(entry));
-    if (!fields.some((f) => matcher(f))) return;
-    const body = responseBody(entry) || postBody(entry) || "";
-    const hay = caseSensitive ? body : body.toLowerCase();
+  const test = (value) => {
+    const text = String(value ?? "");
+    if (expression) {
+      expression.lastIndex = 0;
+      return expression.exec(text);
+    }
+    const source = caseSensitive ? text : text.toLowerCase();
     const needle = caseSensitive ? kw : kw.toLowerCase();
-    const idx = regex ? body.search(matcher.re) : hay.indexOf(needle);
-    const snippet =
-      idx >= 0 ? body.slice(Math.max(0, idx - 40), idx + 80) : urlOf(entry).slice(0, 120);
+    const index = source.indexOf(needle);
+    return index < 0 ? null : { index, 0: text.slice(index, index + kw.length) };
+  };
+  const areas = new Set(area === "all" ? ["url", "request_body", "response_body", "raw"] : [area]);
+  const matches = [];
+  const entries = getEntries(data);
+  for (let i = 0; i < entries.length && matches.length < max; i++) {
+    const entry = entries[i];
+    if (!matchesFilter(entry, filter)) continue;
+    const fields = [];
+    if (areas.has("url")) fields.push(["url", urlOf(entry)]);
+    if (areas.has("request_body")) fields.push(["request_body", postBody(entry) || ""]);
+    if (areas.has("response_body")) fields.push(["response_body", responseBody(entry) || ""]);
+    if (areas.has("raw")) fields.push(["raw", JSON.stringify(entry)]);
+    let found;
+    for (const [field, value] of fields) {
+      const match = test(value);
+      if (match) {
+        found = { field, value: String(value), index: match.index };
+        break;
+      }
+    }
+    if (!found) continue;
+    const snippet = found.value.slice(Math.max(0, found.index - 40), found.index + 120);
     matches.push({
       index: i,
+      field: found.field,
       method: methodOf(entry),
       url: urlOf(entry),
       status: statusOf(entry),
       snippet,
     });
-    if (matches.length >= limit) return;
-  });
+  }
   return { keyword, area, count: matches.length, matches };
 }
 
@@ -541,15 +548,16 @@ export function groupByHost(data, filter) {
 }
 
 export function deleteHostRequests(harPath, host) {
+  const norm = String(host || "").trim().toLowerCase();
+  if (!norm) throw new Error("host is required");
   const data = loadHar(harPath);
-  const norm = String(host || "").toLowerCase();
   const entries = getEntries(data);
   const kept = [];
   let removed = 0;
   for (const entry of entries) {
     const hp = hostPort(urlOf(entry)).toLowerCase();
     const hn = domainOf(urlOf(entry)).toLowerCase();
-    if (hp === norm || hn === norm || hp.startsWith(norm) || hn.startsWith(norm)) {
+    if (hp === norm || hn === norm) {
       removed += 1;
     } else {
       kept.push(entry);

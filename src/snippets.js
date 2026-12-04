@@ -106,26 +106,37 @@ function cLibcurl(ctx) {
   const lines = [
     "#include <stdio.h>",
     "#include <curl/curl.h>",
+    "#include <stdlib.h>",
     "",
     "int main(void) {",
     "  CURL *curl = curl_easy_init();",
     "  if (curl) {",
-    `    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, ${shellQuote(ctx.method)});`,
-    `    curl_easy_setopt(curl, CURLOPT_URL, ${shellQuote(ctx.url)});`,
+    `    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, ${JSON.stringify(ctx.method)});`,
+    `    curl_easy_setopt(curl, CURLOPT_URL, ${JSON.stringify(ctx.url)});`,
     "    struct curl_slist *headers = NULL;",
   ];
   for (const [n, v] of Object.entries(ctx.headers)) {
-    lines.push(`    headers = curl_slist_append(headers, ${shellQuote(`${n}: ${v}`)});`);
+    lines.push(`    headers = curl_slist_append(headers, ${JSON.stringify(`${n}: ${v}`)});`);
   }
   lines.push("    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);");
   if (ctx.hasBody) {
     if (ctx.isBinary) {
-      lines.push(`    /* binary body: load bytes from ${BINARY_PATH} and set CURLOPT_POSTFIELDS / CURLOPT_POSTFIELDSIZE */`);
+      lines.push(`    FILE *body_file = fopen(${JSON.stringify(BINARY_PATH)}, "rb");`);
+      lines.push("    if (!body_file) return 1;");
+      lines.push("    fseek(body_file, 0, SEEK_END);");
+      lines.push("    long body_size = ftell(body_file);");
+      lines.push("    rewind(body_file);");
+      lines.push("    char *body = malloc((size_t)body_size);");
+      lines.push("    if (!body || fread(body, 1, (size_t)body_size, body_file) != (size_t)body_size) return 1;");
+      lines.push("    fclose(body_file);");
+      lines.push("    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body);");
+      lines.push("    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)body_size);");
     } else {
-      lines.push(`    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, ${shellQuote(ctx.bodyText)});`);
+      lines.push(`    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, ${JSON.stringify(ctx.bodyText)});`);
     }
   }
   lines.push("    CURLcode res = curl_easy_perform(curl);");
+  if (ctx.hasBody && ctx.isBinary) lines.push("    free(body);");
   lines.push("    curl_easy_cleanup(curl);");
   lines.push("  }");
   lines.push("  return 0;");
@@ -230,7 +241,6 @@ function goNative(ctx) {
     '  "fmt"',
     '  "io"',
     '  "net/http"',
-    '  "strings"',
     ")",
     "",
     "func main() {",
@@ -239,9 +249,12 @@ function goNative(ctx) {
   ];
   if (ctx.hasBody) {
     if (ctx.isBinary) {
-      lines.push(`  // binary body: read ${BINARY_PATH} and use bytes.NewReader(...)`);
-      lines.push(`  body := strings.NewReader(${JSON.stringify(BINARY_PLACEHOLDER)})`);
+      lines.splice(6, 0, '  "bytes"', '  "os"');
+      lines.push(`  bodyBytes, err := os.ReadFile(${JSON.stringify(BINARY_PATH)})`);
+      lines.push("  if err != nil { panic(err) }");
+      lines.push("  body := bytes.NewReader(bodyBytes)");
     } else {
+      lines.splice(6, 0, '  "strings"');
       lines.push(`  body := strings.NewReader(${JSON.stringify(ctx.bodyText)})`);
     }
     lines.push("  req, err := http.NewRequest(method, url, body)");
@@ -396,13 +409,14 @@ function kotlinOkHttp(ctx) {
     } else {
       lines.push(`  val body = RequestBody.create(mediaType, ${JSON.stringify(ctx.bodyText)})`);
     }
-    lines.push(`  val request = Request.Builder().url(${JSON.stringify(ctx.url)}).method(${JSON.stringify(ctx.method)}, body).build()`);
+    lines.push(`  val builder = Request.Builder().url(${JSON.stringify(ctx.url)}).method(${JSON.stringify(ctx.method)}, body)`);
   } else {
-    lines.push(`  val request = Request.Builder().url(${JSON.stringify(ctx.url)}).method(${JSON.stringify(ctx.method)}, null).build()`);
+    lines.push(`  val builder = Request.Builder().url(${JSON.stringify(ctx.url)}).method(${JSON.stringify(ctx.method)}, null)`);
   }
   for (const [n, v] of Object.entries(ctx.headers)) {
-    lines.push(`    .addHeader(${JSON.stringify(n)}, ${JSON.stringify(v)})`);
+    lines.push(`  builder.addHeader(${JSON.stringify(n)}, ${JSON.stringify(v)})`);
   }
+  lines.push("  val request = builder.build()");
   lines.push("  client.newCall(request).execute().use { response ->");
   lines.push("    println(response.body?.string())");
   lines.push("  }");
@@ -581,17 +595,28 @@ function phpGuzzle(ctx) {
   return lines.join("\n");
 }
 
+function pythonLiteral(value) {
+  if (value === null) return "None";
+  if (value === true) return "True";
+  if (value === false) return "False";
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "None";
+  if (Array.isArray(value)) return `[${value.map(pythonLiteral).join(", ")}]`;
+  if (typeof value === "object") return `{${Object.entries(value).map(([key, item]) => `${JSON.stringify(key)}: ${pythonLiteral(item)}`).join(", ")}}`;
+  return "None";
+}
+
 function pythonRequests(ctx) {
   const lines = ["import requests", ""];
   lines.push(`method = ${JSON.stringify(ctx.method)}`);
   lines.push(`url = ${JSON.stringify(ctx.url)}`);
-  lines.push(`headers = ${JSON.stringify(ctx.headers)}`);
+  lines.push(`headers = ${pythonLiteral(ctx.headers)}`);
   if (ctx.hasBody) {
     if (ctx.isBinary) {
       lines.push(`with open(${JSON.stringify(BINARY_PATH)}, "rb") as f:`);
       lines.push(`    response = requests.request(method, url, headers=headers, data=f, timeout=30)`);
     } else if (ctx.bodyJson !== undefined) {
-      lines.push(`payload = ${JSON.stringify(ctx.bodyJson)}`);
+      lines.push(`payload = ${pythonLiteral(ctx.bodyJson)}`);
       lines.push(`response = requests.request(method, url, headers=headers, json=payload, timeout=30)`);
     } else {
       lines.push(`payload = ${JSON.stringify(ctx.bodyText)}`);
@@ -615,13 +640,13 @@ function pythonHttpClient(ctx) {
       lines.push(`with open(${JSON.stringify(BINARY_PATH)}, "rb") as f:`);
       lines.push(`    body = f.read()`);
     } else if (ctx.bodyJson !== undefined) {
-      lines.push(`body = json.dumps(${JSON.stringify(ctx.bodyJson)})`);
+      lines.push(`body = json.dumps(${pythonLiteral(ctx.bodyJson)})`);
     } else {
       lines.push(`body = ${JSON.stringify(ctx.bodyText)}`);
     }
-    lines.push(`conn.request(${JSON.stringify(ctx.method)}, ${JSON.stringify(u.path + u.search)}, body=body, headers=${JSON.stringify(ctx.headers)})`);
+    lines.push(`conn.request(${JSON.stringify(ctx.method)}, ${JSON.stringify(u.path + u.search)}, body=body, headers=${pythonLiteral(ctx.headers)})`);
   } else {
-    lines.push(`conn.request(${JSON.stringify(ctx.method)}, ${JSON.stringify(u.path + u.search)}, headers=${JSON.stringify(ctx.headers)})`);
+    lines.push(`conn.request(${JSON.stringify(ctx.method)}, ${JSON.stringify(u.path + u.search)}, headers=${pythonLiteral(ctx.headers)})`);
   }
   lines.push("res = conn.getresponse()");
   lines.push("print(res.status)");
@@ -736,24 +761,24 @@ function cLibcurlMultipart(ctx) {
     "int main(void) {",
     "  CURL *curl = curl_easy_init();",
     "  if (curl) {",
-    `    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, ${shellQuote(ctx.method)});`,
-    `    curl_easy_setopt(curl, CURLOPT_URL, ${shellQuote(ctx.url)});`,
+    `    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, ${JSON.stringify(ctx.method)});`,
+    `    curl_easy_setopt(curl, CURLOPT_URL, ${JSON.stringify(ctx.url)});`,
     "    struct curl_slist *headers = NULL;",
   ];
   for (const [n, v] of Object.entries(mpHeadersObj(ctx))) {
-    lines.push(`    headers = curl_slist_append(headers, ${shellQuote(`${n}: ${v}`)});`);
+    lines.push(`    headers = curl_slist_append(headers, ${JSON.stringify(`${n}: ${v}`)});`);
   }
   lines.push("    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);");
   lines.push("    curl_mime *mime = curl_mime_init(curl);");
   for (const f of ctx.fields) {
     lines.push("    curl_mimepart *part = curl_mime_addpart(mime);");
-    lines.push(`    curl_mime_name(part, ${shellQuote(f.name)});`);
+    lines.push(`    curl_mime_name(part, ${JSON.stringify(f.name)});`);
     if (f.fileName) {
-      lines.push(`    curl_mime_filedata(part, ${shellQuote(f.fileName)});`);
-      lines.push(`    curl_mime_filename(part, ${shellQuote(basename(f.fileName))});`);
-      if (f.contentType) lines.push(`    curl_mime_type(part, ${shellQuote(f.contentType)});`);
+      lines.push(`    curl_mime_filedata(part, ${JSON.stringify(f.fileName)});`);
+      lines.push(`    curl_mime_filename(part, ${JSON.stringify(basename(f.fileName))});`);
+      if (f.contentType) lines.push(`    curl_mime_type(part, ${JSON.stringify(f.contentType)});`);
     } else {
-      lines.push(`    curl_mime_data(part, ${shellQuote(f.value)}, CURL_ZERO_TERMINATED);`);
+      lines.push(`    curl_mime_data(part, ${JSON.stringify(f.value)}, CURL_ZERO_TERMINATED);`);
     }
   }
   lines.push("    curl_easy_setopt(curl, CURLOPT_MIMEPOST, mime);");
@@ -906,8 +931,6 @@ function javaHttpClientMultipart(ctx) {
     "import java.net.http.HttpRequest;",
     "import java.net.http.HttpResponse;",
     "import java.nio.charset.StandardCharsets;",
-    "import java.nio.file.Files;",
-    "import java.nio.file.Paths;",
     "",
     "public class Main {",
     "  public static void main(String[] args) throws Exception {",
@@ -947,6 +970,8 @@ function javaOkHttpMultipart(ctx) {
     "import okhttp3.*;",
     "import java.io.File;",
     "import java.io.IOException;",
+    "import java.nio.file.Files;",
+    "import java.nio.file.Paths;",
     "",
     "public class Main {",
     "  public static void main(String[] args) throws IOException {",
@@ -978,7 +1003,6 @@ function javaAsyncHttpMultipart(ctx) {
   const lines = [
     "import org.asynchttpclient.*;",
     "import java.io.File;",
-    "import java.util.concurrent.ExecutionException;",
     "",
     "public class Main {",
     "  public static void main(String[] args) throws Exception {",
@@ -1084,7 +1108,7 @@ function jsAxiosMultipart(ctx, target) {
     lines.push("const config = {");
     lines.push(`  method: ${JSON.stringify(ctx.method)},`);
     lines.push(`  url: ${JSON.stringify(ctx.url)},`);
-    lines.push("  headers: { ...data.getHeaders() },");
+    lines.push(`  headers: { ...${JSON.stringify(mpHeadersObj(ctx), null, 2).replace(/\n/g, "\n  ")}, ...data.getHeaders() },`);
     lines.push("  data: data");
     lines.push("};");
   } else {
@@ -1092,13 +1116,13 @@ function jsAxiosMultipart(ctx, target) {
     lines.push("");
     lines.push("const headers = new Headers();");
     for (const [n, v] of Object.entries(mpHeadersObj(ctx))) {
-      lines.push(`headers.append(${JSON.stringify(n)}, ${JSON.stringify(v)});`);
+      if (n.toLowerCase() !== "content-type") lines.push(`headers.append(${JSON.stringify(n)}, ${JSON.stringify(v)});`);
     }
     lines.push("");
     lines.push("const data = new FormData();");
     for (const f of ctx.fields) {
       if (f.fileName) {
-        lines.push(`data.append(${JSON.stringify(f.name)}, ${JSON.stringify(f.fileName)}, ${JSON.stringify(basename(f.fileName))});`);
+        lines.push(`data.append(${JSON.stringify(f.name)}, document.querySelector("input[type=file]").files[0], ${JSON.stringify(basename(f.fileName))});`);
       } else {
         lines.push(`data.append(${JSON.stringify(f.name)}, ${JSON.stringify(f.value)});`);
       }
@@ -1120,11 +1144,12 @@ function jsAxiosMultipart(ctx, target) {
 
 function jsFetchMultipart(ctx, target) {
   const lines = [];
-  if (target === "nodejs") lines.push("// Node.js 18+ global fetch");
+  if (target === "nodejs") lines.push("const fs = require('fs');");
   lines.push("const form = new FormData();");
   for (const f of ctx.fields) {
     if (f.fileName) {
-      lines.push(`form.append(${JSON.stringify(f.name)}, ${JSON.stringify(f.fileName)}, ${JSON.stringify(basename(f.fileName))});`);
+      if (target === "nodejs") lines.push(`form.append(${JSON.stringify(f.name)}, new Blob([fs.readFileSync(${JSON.stringify(f.fileName)})], { type: ${JSON.stringify(f.contentType || "application/octet-stream")} }), ${JSON.stringify(basename(f.fileName))});`);
+      else lines.push(`form.append(${JSON.stringify(f.name)}, document.querySelector("input[type=file]").files[0], ${JSON.stringify(basename(f.fileName))});`);
     } else {
       lines.push(`form.append(${JSON.stringify(f.name)}, ${JSON.stringify(f.value)});`);
     }
@@ -1133,7 +1158,7 @@ function jsFetchMultipart(ctx, target) {
   lines.push(`const url = ${JSON.stringify(ctx.url)};`);
   lines.push("const options = {");
   lines.push(`  method: ${JSON.stringify(ctx.method)},`);
-  lines.push(`  headers: ${JSON.stringify(mpHeadersObj(ctx), null, 2).replace(/\n/g, "\n  ")},`);
+  lines.push(`  headers: ${JSON.stringify(Object.fromEntries(Object.entries(mpHeadersObj(ctx)).filter(([name]) => name.toLowerCase() !== "content-type")), null, 2).replace(/\n/g, "\n  ")},`);
   lines.push("  body: form");
   lines.push("};");
   lines.push("");
@@ -1145,10 +1170,10 @@ function jsFetchMultipart(ctx, target) {
 }
 
 function jsJqueryMultipart(ctx) {
-  const lines = ["// Browser (jQuery)", "const form = new FormData();"];
+  const lines = ["const form = new FormData();"];
   for (const f of ctx.fields) {
     if (f.fileName) {
-      lines.push(`form.append(${JSON.stringify(f.name)}, ${JSON.stringify(f.fileName)}, ${JSON.stringify(basename(f.fileName))});`);
+      lines.push(`form.append(${JSON.stringify(f.name)}, document.querySelector("input[type=file]").files[0], ${JSON.stringify(basename(f.fileName))});`);
     } else {
       lines.push(`form.append(${JSON.stringify(f.name)}, ${JSON.stringify(f.value)});`);
     }
@@ -1156,7 +1181,7 @@ function jsJqueryMultipart(ctx) {
   lines.push(`$.ajax({`);
   lines.push(`  url: ${JSON.stringify(ctx.url)},`);
   lines.push(`  method: ${JSON.stringify(ctx.method)},`);
-  lines.push(`  headers: ${JSON.stringify(mpHeadersObj(ctx), null, 2).replace(/\n/g, "\n  ")},`);
+  lines.push(`  headers: ${JSON.stringify(Object.fromEntries(Object.entries(mpHeadersObj(ctx)).filter(([name]) => name.toLowerCase() !== "content-type")), null, 2).replace(/\n/g, "\n  ")},`);
   lines.push("  data: form,");
   lines.push("  processData: false,");
   lines.push("  contentType: false");
@@ -1167,16 +1192,17 @@ function jsJqueryMultipart(ctx) {
 }
 
 function jsXhrMultipart(ctx) {
-  const lines = ["// Browser (XMLHttpRequest)", "const form = new FormData();"];
+  const lines = ["const xhr = new XMLHttpRequest();", "const form = new FormData();"];
   for (const f of ctx.fields) {
     if (f.fileName) {
-      lines.push(`form.append(${JSON.stringify(f.name)}, ${JSON.stringify(f.fileName)}, ${JSON.stringify(basename(f.fileName))});`);
+      lines.push(`form.append(${JSON.stringify(f.name)}, document.querySelector(${JSON.stringify(`[name="${f.name}"]`)}).files[0], ${JSON.stringify(basename(f.fileName))});`);
     } else {
       lines.push(`form.append(${JSON.stringify(f.name)}, ${JSON.stringify(f.value)});`);
     }
   }
   lines.push(`xhr.open(${JSON.stringify(ctx.method)}, ${JSON.stringify(ctx.url)});`);
   for (const [n, v] of Object.entries(mpHeadersObj(ctx))) {
+    if (n.toLowerCase() === "content-type") continue;
     lines.push(`xhr.setRequestHeader(${JSON.stringify(n)}, ${JSON.stringify(v)});`);
   }
   lines.push("xhr.onload = () => console.log(xhr.responseText);");
@@ -1304,7 +1330,7 @@ function pythonRequestsMultipart(ctx) {
   const lines = ["import requests", ""];
   lines.push(`method = ${JSON.stringify(ctx.method)}`);
   lines.push(`url = ${JSON.stringify(ctx.url)}`);
-  lines.push(`headers = ${JSON.stringify(mpHeadersObj(ctx))}`);
+  lines.push(`headers = ${pythonLiteral(mpHeadersObj(ctx))}`);
   lines.push("data = {}");
   lines.push("files = []");
   for (const f of ctx.fields) {
@@ -1322,7 +1348,7 @@ function pythonRequestsMultipart(ctx) {
           ")))"
       );
     } else {
-      lines.push(`data[${JSON.stringify(f.name)}] = ${JSON.stringify(f.value)}`);
+      lines.push(`data[${JSON.stringify(f.name)}] = ${pythonLiteral(f.value)}`);
     }
   }
   lines.push("response = requests.request(method, url, headers=headers, data=data, files=files, timeout=30)");
@@ -1357,7 +1383,7 @@ function pythonHttpClientMultipart(ctx) {
         "body.append(\"--\" + boundary + \"\\r\\n\" + 'Content-Disposition: form-data; name=\"" +
           f.name +
           "\"' + \"\\r\\n\\r\\n\" + " +
-          JSON.stringify(f.value) +
+          pythonLiteral(f.value) +
           " + \"\\r\\n\")"
       );
     }
@@ -1365,7 +1391,7 @@ function pythonHttpClientMultipart(ctx) {
   lines.push(`body.append("--" + boundary + "--\\r\\n")`);
   lines.push("payload = \"\".join(body)");
   lines.push(
-    `conn.request(${JSON.stringify(ctx.method)}, ${JSON.stringify(u.path + u.search)}, body=payload, headers={**${JSON.stringify(mpHeadersObj(ctx))}, "Content-Type": "multipart/form-data; boundary=" + boundary})`
+    `conn.request(${JSON.stringify(ctx.method)}, ${JSON.stringify(u.path + u.search)}, body=payload, headers={**${pythonLiteral(mpHeadersObj(ctx))}, "Content-Type": "multipart/form-data; boundary=" + boundary})`
   );
   lines.push("res = conn.getresponse()");
   lines.push("print(res.status)");
