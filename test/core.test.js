@@ -237,7 +237,7 @@ test("multipart generators read actual file contents", () => {
   assert.match(python, /ExitStack/);
   assert.match(python, /enter_context\(open\(/);
   assert.match(xhr, /const xhr = new XMLHttpRequest\(\)/);
-  assert.match(xhr, /input\[type="file"\]/);
+  assert.match(xhr, /input\[type=file\]/);
   assert.match(php, /fopen\('\/tmp\/payload\.bin', 'rb'\)/);
   assert.doesNotMatch(php, /\{ 'name' =>/);
 });
