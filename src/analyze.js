@@ -150,7 +150,7 @@ const SECRET_PATTERNS = [
   { name: "Google API Key", re: /\b(AIza[0-9A-Za-z_-]{35})\b/g },
   { name: "GitHub Token", re: /\b(gh[pousr]_[0-9A-Za-z]{36,})\b/g },
   { name: "Slack Token", re: /\b(xox[baprs]-[0-9A-Za-z-]{10,})\b/g },
-  { name: "Private Key", re: /-----BEGIN ((?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?)-----[\\s\\S]*?-----END \\1-----/g },
+  { name: "Private Key", re: /-----BEGIN ((?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?)-----[\s\S]*?-----END \1-----/g },
   { name: "OAuth/Access Token", re: /(?:oauth|access)[_-]?token\s*[:=]\s*['"]?([A-Za-z0-9._-]{12,})/gi, group: 1 },
   { name: "CSRF Token", re: /csrf[_-]?token\s*[:=]\s*['"]?([A-Za-z0-9._-]{8,})/gi, group: 1 },
   { name: "API Key", re: /(?:api[_-]?key|client[_-]?secret|x[-_]?auth[-_]?token)\s*[:=]\s*['"]?([A-Za-z0-9._-]{12,})/gi, group: 1 },
@@ -184,7 +184,7 @@ export function findSecrets(data) {
   getEntries(data).forEach((entry, i) => {
     const url = urlOf(entry);
     const loc = `#${i} ${methodOf(entry)} ${url}`;
-    if (!entry) continue;
+    if (!entry) return;
     scanText(url, "url", loc, secrets);
     for (const parameter of entry?.request?.queryString || []) {
       scanText(`${parameter?.name || ""}=${parameter?.value || ""}`, "query-parameter", `${loc} (${parameter?.name || "unknown"})`, secrets);
