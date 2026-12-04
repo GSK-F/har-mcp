@@ -306,6 +306,7 @@ test("saveHar writes valid JSON atomically and blocks symlink mutation paths", (
   try {
     saveHar(file, har(makeEntry()));
     saveHar(outsideFile, har(makeEntry()));
+    assert.throws(() => assertReadableHarPath(outsideFile), /outside the allowed directories/);
     assert.throws(() => loadHar(outsideFile), /outside the allowed directories/);
     process.env.HAR_ALLOWED_DIRS = outsideDirectory;
     assert.equal(loadHar(outsideFile).log.entries.length, 1);
