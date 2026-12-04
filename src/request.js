@@ -52,13 +52,14 @@ export function normalizeHttpVersion(httpVersion) {
 export function mimeClass(ct) {
   const c = (ct || "").toLowerCase();
   if (c.includes("json")) return "json";
+  if (c.includes("application/x-www-form-urlencoded") || c.includes("multipart/form-data")) return "text";
   if (c.includes("xml")) return "xml";
   if (c.includes("html")) return "html";
   if (c.includes("javascript") || c.includes("ecmascript") || c.includes("x-js")) return "js";
   if (/^image\//.test(c)) return "image";
   if (/^audio\//.test(c) || /^video\//.test(c)) return "media";
   if (/octet-stream|application\/pdf|application\/zip|application\/gzip|application\/x-protobuf/.test(c)) return "binary";
-  if (c.startsWith("text/") || c.includes("plain")) return "text";
+  if (c.startsWith("text/") || c.includes("plain") || c.includes("application/x-www-form-urlencoded") || c.includes("multipart/form-data")) return "text";
   if (!c) return "unknown";
   return "binary";
 }
