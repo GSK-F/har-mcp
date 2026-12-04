@@ -761,24 +761,24 @@ function cLibcurlMultipart(ctx) {
     "int main(void) {",
     "  CURL *curl = curl_easy_init();",
     "  if (curl) {",
-    `    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, ${shellQuote(ctx.method)});`,
-    `    curl_easy_setopt(curl, CURLOPT_URL, ${shellQuote(ctx.url)});`,
+    `    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, ${JSON.stringify(ctx.method)});`,
+    `    curl_easy_setopt(curl, CURLOPT_URL, ${JSON.stringify(ctx.url)});`,
     "    struct curl_slist *headers = NULL;",
   ];
   for (const [n, v] of Object.entries(mpHeadersObj(ctx))) {
-    lines.push(`    headers = curl_slist_append(headers, ${shellQuote(`${n}: ${v}`)});`);
+    lines.push(`    headers = curl_slist_append(headers, ${JSON.stringify(`${n}: ${v}`)});`);
   }
   lines.push("    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);");
   lines.push("    curl_mime *mime = curl_mime_init(curl);");
   for (const f of ctx.fields) {
     lines.push("    curl_mimepart *part = curl_mime_addpart(mime);");
-    lines.push(`    curl_mime_name(part, ${shellQuote(f.name)});`);
+    lines.push(`    curl_mime_name(part, ${JSON.stringify(f.name)});`);
     if (f.fileName) {
-      lines.push(`    curl_mime_filedata(part, ${shellQuote(f.fileName)});`);
-      lines.push(`    curl_mime_filename(part, ${shellQuote(basename(f.fileName))});`);
-      if (f.contentType) lines.push(`    curl_mime_type(part, ${shellQuote(f.contentType)});`);
+      lines.push(`    curl_mime_filedata(part, ${JSON.stringify(f.fileName)});`);
+      lines.push(`    curl_mime_filename(part, ${JSON.stringify(basename(f.fileName))});`);
+      if (f.contentType) lines.push(`    curl_mime_type(part, ${JSON.stringify(f.contentType)});`);
     } else {
-      lines.push(`    curl_mime_data(part, ${shellQuote(f.value)}, CURL_ZERO_TERMINATED);`);
+      lines.push(`    curl_mime_data(part, ${JSON.stringify(f.value)}, CURL_ZERO_TERMINATED);`);
     }
   }
   lines.push("    curl_easy_setopt(curl, CURLOPT_MIMEPOST, mime);");
@@ -931,8 +931,6 @@ function javaHttpClientMultipart(ctx) {
     "import java.net.http.HttpRequest;",
     "import java.net.http.HttpResponse;",
     "import java.nio.charset.StandardCharsets;",
-    "import java.nio.file.Files;",
-    "import java.nio.file.Paths;",
     "",
     "public class Main {",
     "  public static void main(String[] args) throws Exception {",
@@ -972,6 +970,8 @@ function javaOkHttpMultipart(ctx) {
     "import okhttp3.*;",
     "import java.io.File;",
     "import java.io.IOException;",
+    "import java.nio.file.Files;",
+    "import java.nio.file.Paths;",
     "",
     "public class Main {",
     "  public static void main(String[] args) throws IOException {",
@@ -1003,7 +1003,6 @@ function javaAsyncHttpMultipart(ctx) {
   const lines = [
     "import org.asynchttpclient.*;",
     "import java.io.File;",
-    "import java.util.concurrent.ExecutionException;",
     "",
     "public class Main {",
     "  public static void main(String[] args) throws Exception {",
