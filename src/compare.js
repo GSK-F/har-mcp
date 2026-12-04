@@ -1,44 +1,57 @@
-import { extractEndpoints, findSecrets, findCookies, extractJsonStructure } from "./analyze.js";
-import { getEntries, urlOf, methodOf, domainOf, pathOf, responseBody, requestHeaders, responseHeaders } from "./har.js";
+import {
+  extractEndpoints,
+  findSecrets,
+  findCookies,
+  extractJsonStructure,
+} from "./analyze.js";
+import {
+  getEntries,
+  urlOf,
+  methodOf,
+  domainOf,
+  pathOf,
+  postBody,
+  responseBody,
+  statusOf,
+  requestHeaders,
+  responseHeaders,
+} from "./har.js";
+
+const ID_SEGMENT = /^(?:0|[1-9]\d*)$|^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$|^(?:[0-9a-f]{16,})$/i;
+
+function normalizePath(path) {
+  return String(path || "")
+    .split("/")
+    .map((segment) => (ID_SEGMENT.test(segment) ? ":id" : segment))
+    .join("/");
+}
+
+function endpointKey(method, domain, path) {
+  return JSON.stringify([method, domain, path]);
+}
 
 function endpointMap(data) {
   const { allEndpoints } = extractEndpoints(data);
-  const map = new Map();
-  for (const e of allEndpoints) {
-    map.set(`${e.method} ${e.domain} ${e.path}`, e);
-  }
-  return map;
+  return new Map(allEndpoints.map((endpoint) => [
+    endpointKey(endpoint.method, endpoint.domain, endpoint.path),
+    endpoint,
+  ]));
 }
 
-function _signatureOf(entry) {
-  return `${methodOf(entry)} ${domainOf(urlOf(entry))} ${pathOf(urlOf(entry))}`;
+function endpointEntries(data, endpoint) {
+  return getEntries(data).filter((entry) => {
+    if (!entry) return false;
+    return methodOf(entry) === endpoint.method &&
+      domainOf(urlOf(entry)) === endpoint.domain &&
+      normalizePath(pathOf(urlOf(entry))) === endpoint.path;
+  });
 }
 
-function sampleEntry(data, key) {
-  const [method, domain, path] = key.split(" ");
-  for (const e of getEntries(data)) {
-    if (methodOf(e) === method && domainOf(urlOf(e)) === domain && pathOf(urlOf(e)) === path) return e;
-  }
-  return null;
-}
-
-function headerNameSet(entry, side) {
-  const headers = side === "response" ? responseHeaders(entry) : requestHeaders(entry);
-  return new Set((headers || []).map((h) => String(h.name || "").toLowerCase()));
-}
-
-function sameSet(a, b) {
-  if (a.size !== b.size) return false;
-  for (const v of a) if (!b.has(v)) return false;
-  return true;
-}
-
-function bodyStructureChanged(a, b) {
-  if (a == null && b == null) return false;
-  if (a == null || b == null) return true;
-  const sa = extractJsonStructure(safeParse(a), 4);
-  const sb = extractJsonStructure(safeParse(b), 4);
-  return JSON.stringify(sa) !== JSON.stringify(sb);
+function errorCount(endpoint) {
+  return Object.entries(endpoint.statuses || {}).reduce(
+    (count, [status, requests]) => count + (Number(status) >= 400 ? Number(requests) : 0),
+    0
+  );
 }
 
 function safeParse(text) {
@@ -50,58 +63,142 @@ function safeParse(text) {
   }
 }
 
+function bodyStructures(entries, getBody) {
+  const structures = new Set();
+  for (const entry of entries) {
+    const body = getBody(entry);
+    if (body == null || body === "") continue;
+    structures.add(JSON.stringify(extractJsonStructure(safeParse(body), 5)));
+  }
+  return [...structures].sort();
+}
+
+function headerValues(entries, side) {
+  const values = new Set();
+  for (const entry of entries) {
+    const headers = side === "response" ? responseHeaders(entry) : requestHeaders(entry);
+    for (const header of headers) {
+      values.add(JSON.stringify([
+        String(header?.name || "").toLowerCase(),
+        String(header?.value ?? ""),
+      ]));
+    }
+  }
+  return [...values].sort();
+}
+
+function sameValue(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function compareEndpoint(dataA, dataB, endpointA, endpointB) {
+  const entriesA = endpointEntries(dataA, endpointA);
+  const entriesB = endpointEntries(dataB, endpointB);
+  const requestChanged = !sameValue(
+    bodyStructures(entriesA, postBody),
+    bodyStructures(entriesB, postBody)
+  );
+  const responseChanged = !sameValue(
+    bodyStructures(entriesA, responseBody),
+    bodyStructures(entriesB, responseBody)
+  );
+  const requestHeadersChanged = !sameValue(
+    headerValues(entriesA, "request"),
+    headerValues(entriesB, "request")
+  );
+  const responseHeadersChanged = !sameValue(
+    headerValues(entriesA, "response"),
+    headerValues(entriesB, "response")
+  );
+  const statusesChanged = !sameValue(endpointA.statuses, endpointB.statuses);
+
+  return {
+    before: {
+      count: endpointA.count,
+      errors: errorCount(endpointA),
+      statuses: endpointA.statuses,
+    },
+    after: {
+      count: endpointB.count,
+      errors: errorCount(endpointB),
+      statuses: endpointB.statuses,
+    },
+    requestChanged,
+    responseChanged,
+    requestHeadersChanged,
+    responseHeadersChanged,
+    headersChanged: requestHeadersChanged || responseHeadersChanged,
+    statusesChanged,
+    sampleBefore: endpointA.sampleUrl,
+    sampleAfter: endpointB.sampleUrl,
+  };
+}
+
 export function compareHar(dataA, dataB) {
   const aMap = endpointMap(dataA);
   const bMap = endpointMap(dataB);
+  const addedEndpoints = [];
+  const removedEndpoints = [];
+  const changedEndpoints = [];
 
-  const added = [];
-  const removed = [];
-  const changed = [];
-
-  for (const [key, b] of bMap) {
+  for (const [key, endpoint] of bMap) {
     if (!aMap.has(key)) {
-      added.push({ method: b.method, domain: b.domain, path: b.path, count: b.count, statuses: b.statuses, signature: _signatureOf(sampleEntry(dataB, key)) });
-    }
-  }
-  for (const [key, a] of aMap) {
-    if (!bMap.has(key)) {
-      removed.push({ method: a.method, domain: a.domain, path: a.path, count: a.count, statuses: a.statuses, signature: _signatureOf(sampleEntry(dataA, key)) });
-    }
-  }
-  for (const [key, a] of aMap) {
-    const b = bMap.get(key);
-    if (!b) continue;
-    const aErr = Object.keys(a.statuses).filter((s) => Number(s) >= 400).length;
-    const bErr = Object.keys(b.statuses).filter((s) => Number(s) >= 400).length;
-    const aEntry = sampleEntry(dataA, key);
-    const bEntry = sampleEntry(dataB, key);
-    const responseChanged =
-      aEntry && bEntry ? bodyStructureChanged(responseBody(aEntry), responseBody(bEntry)) : false;
-    const headersChanged =
-      aEntry && bEntry
-        ? !sameSet(headerNameSet(aEntry, "request"), headerNameSet(bEntry, "request")) ||
-          !sameSet(headerNameSet(aEntry, "response"), headerNameSet(bEntry, "response"))
-        : false;
-    if (aErr !== bErr || a.count !== b.count || responseChanged || headersChanged) {
-      changed.push({
-        method: a.method,
-        domain: a.domain,
-        path: a.path,
-        before: { count: a.count, errorStatuses: aErr },
-        after: { count: b.count, errorStatuses: bErr },
-        responseChanged,
-        headersChanged,
-        signature: _signatureOf(aEntry),
+      addedEndpoints.push({
+        method: endpoint.method,
+        domain: endpoint.domain,
+        path: endpoint.path,
+        count: endpoint.count,
+        statuses: endpoint.statuses,
+        sampleUrl: endpoint.sampleUrl,
       });
     }
   }
 
-  const secretsA = new Set(findSecrets(dataA).secrets.map((s) => `${s.type}|${s.value}`));
-  const secretsB = findSecrets(dataB).secrets;
-  const newSecrets = secretsB.filter((s) => !secretsA.has(`${s.type}|${s.value}`));
+  for (const [key, endpoint] of aMap) {
+    if (!bMap.has(key)) {
+      removedEndpoints.push({
+        method: endpoint.method,
+        domain: endpoint.domain,
+        path: endpoint.path,
+        count: endpoint.count,
+        statuses: endpoint.statuses,
+        sampleUrl: endpoint.sampleUrl,
+      });
+      continue;
+    }
 
-  const cookiesA = new Set(findCookies(dataA).matches.map((c) => `${c.name}=${c.value}`));
-  const newCookies = findCookies(dataB).matches.filter((c) => !cookiesA.has(`${c.name}=${c.value}`));
+    const after = bMap.get(key);
+    const changes = compareEndpoint(dataA, dataB, endpoint, after);
+    const changed = endpoint.count !== after.count ||
+      changes.errors !== undefined ||
+      changes.requestChanged ||
+      changes.responseChanged ||
+      changes.headersChanged ||
+      changes.statusesChanged;
+
+    if (changed) {
+      changedEndpoints.push({
+        method: endpoint.method,
+        domain: endpoint.domain,
+        path: endpoint.path,
+        ...changes,
+      });
+    }
+  }
+
+  const secretsA = new Set(findSecrets(dataA).secrets.map((secret) =>
+    JSON.stringify([secret.type, secret.where, secret.value])
+  ));
+  const newSecrets = findSecrets(dataB).secrets.filter((secret) =>
+    !secretsA.has(JSON.stringify([secret.type, secret.where, secret.value]))
+  );
+
+  const cookiesA = new Set(findCookies(dataA).matches.map((cookie) =>
+    JSON.stringify([cookie.name, cookie.value, cookie.domain])
+  ));
+  const newCookies = findCookies(dataB).matches.filter((cookie) =>
+    !cookiesA.has(JSON.stringify([cookie.name, cookie.value, cookie.domain]))
+  );
 
   return {
     summary: {
@@ -110,13 +207,13 @@ export function compareHar(dataA, dataB) {
       endpointsA: aMap.size,
       endpointsB: bMap.size,
     },
-    added: added.length,
-    removed: removed.length,
-    changed: changed.length,
-    addedEndpoints: added,
-    removedEndpoints: removed,
-    changedEndpoints: changed,
+    added: addedEndpoints.length,
+    removed: removedEndpoints.length,
+    changed: changedEndpoints.length,
+    addedEndpoints,
+    removedEndpoints,
+    changedEndpoints,
     newSecrets,
-    newCookies: newCookies.slice(0, 50).map((c) => ({ name: c.name, domain: c.domain })),
+    newCookies,
   };
 }
