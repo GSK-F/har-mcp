@@ -249,7 +249,7 @@ function renderMarkdown(c) {
   if (c.secrets.count) {
     lines.push("## Potential Secrets");
     lines.push("");
-    lines.push("| Type | Where | Location | Value (masked) |");
+    lines.push("| Type | Where | Location | Value |");
     lines.push("| --- | --- | --- | --- |");
     for (const s of c.secrets.secrets.slice(0, 25)) {
       lines.push(`| ${s.type} | ${s.where} | ${s.location} | ${s.value} |`);
@@ -273,9 +273,9 @@ function renderMarkdown(c) {
   lines.push("");
   const firstEndpoint = c.endpoints.apiEndpoints[0];
   if (firstEndpoint) {
-    const sampleUrl = `https://${firstEndpoint.domain}${firstEndpoint.path}`;
+    const sampleUrl = firstEndpoint.sampleUrl;
     lines.push("```bash");
-    lines.push(shellQuote(`curl -X ${firstEndpoint.method} ${sampleUrl}`));
+    lines.push(`curl -X ${shellQuote(firstEndpoint.method)} ${shellQuote(sampleUrl)}`);
     lines.push("```");
     lines.push("");
   }
