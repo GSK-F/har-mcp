@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import {
+  assertReadableHarPath,
   assertWritableHarPath,
   backupPath,
   loadHar,
@@ -12,6 +13,8 @@ import {
 } from "../src/har.js";
 import {
   detectIssues,
+  findCookies,
+  findHeaders,
   findSecrets,
   listRequests,
   searchRequests,
@@ -19,6 +22,8 @@ import {
 import { compareHar } from "../src/compare.js";
 import { generateOpenApi } from "../src/insights.js";
 import { generateCode } from "../src/snippets.js";
+import { buildBody } from "../src/request.js";
+import { generateReport } from "../src/export.js";
 import { matchesHost, mimeClass } from "../src/request.js";
 
 function makeEntry({
@@ -253,12 +258,59 @@ test("binary Node fetch output reads the selected file instead of a placeholder"
   assert.doesNotMatch(code, /binary file contents/);
 });
 
+test("body extraction preserves complete text and base64 payloads", () => {
+  const payload = "capture-value-".repeat(3000);
+  const entry = makeEntry({ responseBody: payload });
+  assert.equal(buildBody(entry, "response"), payload);
+
+  const encoded = Buffer.from(payload).toString("base64");
+  entry.response.content.encoding = "base64";
+  entry.response.content.text = encoded;
+  assert.equal(buildBody(entry, "response"), "base64:" + encoded);
+});
+
+test("header and cookie discovery preserves every full value", () => {
+  const headerValue = "header-value-".repeat(100);
+  const cookieValue = "cookie-value-".repeat(100);
+  const entry = makeEntry({
+    requestHeaders: [{ name: "x-session-token", value: headerValue }],
+  });
+  entry.request.cookies = [{ name: "session", value: cookieValue, domain: "api.example.com" }];
+  const data = har(entry);
+  assert.equal(findHeaders(data, "x-session-token").matches[0].value, headerValue);
+  assert.equal(findCookies(data, "session").matches[0].value, cookieValue);
+});
+
+test("generated reports include full secret values without masking or caps", () => {
+  const token = "ghp_" + "a".repeat(36);
+  const entries = Array.from({ length: 30 }, (_, index) => makeEntry({
+    url: "https://api.example.com/api/items/" + index,
+    requestHeaders: [{ name: "authorization", value: "Bearer " + token + index }],
+  }));
+  const data = har(...entries);
+  const markdown = generateReport(data, "markdown");
+  const html = generateReport(data, "html");
+  assert.match(markdown, /"value": "Bearer ghp_/);
+  assert.match(markdown, new RegExp(token + "29"));
+  assert.match(html, new RegExp(token + "29"));
+  assert.doesNotMatch(markdown, /masked/i);
+});
+
 test("saveHar writes valid JSON atomically and blocks symlink mutation paths", () => {
-  const directory = mkdtempSync(path.join(tmpdir(), "har-mcp-"));
+  const directory = mkdtempSync(path.join(process.cwd(), ".har-mcp-test-"));
+  const outsideDirectory = mkdtempSync(path.join(tmpdir(), "har-mcp-outside-"));
   const file = path.join(directory, "capture.har");
+  const outsideFile = path.join(outsideDirectory, "outside.har");
   const link = path.join(directory, "capture-link.har");
+  const previousAllowedDirectories = process.env.HAR_ALLOWED_DIRS;
   try {
     saveHar(file, har(makeEntry()));
+    saveHar(outsideFile, har(makeEntry()));
+    assert.throws(() => loadHar(outsideFile), /outside the allowed directories/);
+    process.env.HAR_ALLOWED_DIRS = outsideDirectory;
+    assert.equal(loadHar(outsideFile).log.entries.length, 1);
+    if (previousAllowedDirectories === undefined) delete process.env.HAR_ALLOWED_DIRS;
+    else process.env.HAR_ALLOWED_DIRS = previousAllowedDirectories;
     assert.equal(loadHar(file).log.entries.length, 1);
     assert.equal(JSON.parse(readFileSync(file, "utf8")).log.entries.length, 1);
     symlinkSync(file, link);
@@ -267,6 +319,9 @@ test("saveHar writes valid JSON atomically and blocks symlink mutation paths", (
     const secondBackup = backupPath(file);
     assert.notEqual(firstBackup, secondBackup);
   } finally {
+    if (previousAllowedDirectories === undefined) delete process.env.HAR_ALLOWED_DIRS;
+    else process.env.HAR_ALLOWED_DIRS = previousAllowedDirectories;
     rmSync(directory, { recursive: true, force: true });
+    rmSync(outsideDirectory, { recursive: true, force: true });
   }
 });
