@@ -172,8 +172,7 @@ export function compareHar(dataA, dataB) {
       changes.statusesChanged ||
       changes.requestChanged ||
       changes.responseChanged ||
-      changes.headersChanged ||
-      changes.statusesChanged;
+      changes.headersChanged;
 
     if (changed) {
       changedEndpoints.push({
