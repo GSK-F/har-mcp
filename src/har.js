@@ -46,7 +46,9 @@ function writeAtomic(filePath, content) {
   } catch (error) {
     try {
       fs.rmSync(temporaryPath, { force: true });
-    } catch {}
+    } catch (cleanupError) {
+      error.cleanupError = cleanupError;
+    }
     throw error;
   }
 }
@@ -55,7 +57,9 @@ function saveIndex() {
   ensureCacheDirs();
   try {
     writeAtomic(INDEX_PATH, JSON.stringify(indexCache, null, 2));
-  } catch {}
+  } catch (error) {
+    process.emitWarning("Unable to persist HAR index: " + error.message);
+  }
 }
 
 export function getCacheDir(sub) {
@@ -167,12 +171,15 @@ export function loadHarWithIndex(filePath) {
       totalDuration += durationMs(entry);
       const started = startedDateTime(entry);
       if (started && (!firstStart || started < firstStart)) firstStart = started;
+      let parsedUrl;
       try {
-        domainSet.add(new URL(urlOf(entry)).host);
-      } catch {}
+        parsedUrl = new URL(urlOf(entry));
+      } catch {
+        continue;
+      }
+      domainSet.add(parsedUrl.host);
     }
-    const gqlOps = detectGraphQLBasic(validEntries);
-    gql = gqlOps.length;
+    const gql = detectGraphQLBasic(validEntries).length;
     idx[filePath] = {
       size: stat.size,
       mtimeMs: stat.mtimeMs,
