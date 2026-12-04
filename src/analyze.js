@@ -537,15 +537,16 @@ export function groupByHost(data, filter) {
 }
 
 export function deleteHostRequests(harPath, host) {
+  const norm = String(host || "").trim().toLowerCase();
+  if (!norm) throw new Error("host is required");
   const data = loadHar(harPath);
-  const norm = String(host || "").toLowerCase();
   const entries = getEntries(data);
   const kept = [];
   let removed = 0;
   for (const entry of entries) {
     const hp = hostPort(urlOf(entry)).toLowerCase();
     const hn = domainOf(urlOf(entry)).toLowerCase();
-    if (hp === norm || hn === norm || hp.startsWith(norm) || hn.startsWith(norm)) {
+    if (hp === norm || hn === norm) {
       removed += 1;
     } else {
       kept.push(entry);
