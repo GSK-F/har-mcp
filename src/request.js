@@ -27,6 +27,20 @@ export function hostPort(url) {
   }
 }
 
+export function matchesHost(url, host) {
+  const target = String(host ?? "").trim().toLowerCase();
+  if (!target) return false;
+  try {
+    const parsed = new URL(url);
+    const hostname = parsed.hostname.toLowerCase();
+    const explicitHost = parsed.host.toLowerCase();
+    const normalizedHost = hostPort(url).toLowerCase();
+    return target === hostname || target === explicitHost || target === normalizedHost;
+  } catch {
+    return false;
+  }
+}
+
 export function schemeOf(url) {
   try {
     return new URL(url).protocol.replace(":", "");
@@ -55,6 +69,7 @@ export function mimeClass(ct) {
   if (c.includes("xml")) return "xml";
   if (c.includes("html")) return "html";
   if (c.includes("javascript") || c.includes("ecmascript") || c.includes("x-js")) return "js";
+  if (c.includes("x-www-form-urlencoded") || c.includes("graphql")) return "text";
   if (/^image\//.test(c)) return "image";
   if (/^audio\//.test(c) || /^video\//.test(c)) return "media";
   if (/octet-stream|application\/pdf|application\/zip|application\/gzip|application\/x-protobuf/.test(c)) return "binary";
