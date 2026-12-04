@@ -197,6 +197,7 @@ export function findSecrets(data) {
         scanText(c.value, "cookie", `${loc} (cookie: ${c.name})`, secrets);
       }
     }
+    scanText(url, "url", loc, secrets);
     scanText(postBody(entry), "request-body", loc, secrets);
     scanText(responseBody(entry), "response-body", loc, secrets);
   });
