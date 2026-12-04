@@ -155,33 +155,29 @@ export function loadHarWithIndex(filePath) {
   const fresh = entry && entry.size === stat.size && entry.mtimeMs === stat.mtimeMs;
   if (!fresh) {
     const entries = getEntries(data);
+    const validEntries = entries.filter(Boolean);
     let ws = 0,
       sse = 0,
       totalDuration = 0,
       firstStart = null;
     const domainSet = new Set();
-    const hostSet = new Set();
-    let gql;
-    for (const e of entries) {
-      if (isWebSocket(e)) ws += 1;
-      if (isSse(e)) sse += 1;
-      totalDuration += durationMs(e);
-      const sd = startedDateTime(e);
-      if (sd && (!firstStart || sd < firstStart)) firstStart = sd;
+    for (const entry of validEntries) {
+      if (isWebSocket(entry)) ws += 1;
+      if (isSse(entry)) sse += 1;
+      totalDuration += durationMs(entry);
+      const started = startedDateTime(entry);
+      if (started && (!firstStart || started < firstStart)) firstStart = started;
       try {
-        domainSet.add(new URL(urlOf(e)).host);
-      } catch { /* ignore */ }
-      try {
-        hostSet.add(new URL(urlOf(e)).host);
-      } catch { /* ignore */ }
+        domainSet.add(new URL(urlOf(entry)).host);
+      } catch {}
     }
-    const gqlOps = detectGraphQLBasic(entries);
+    const gqlOps = detectGraphQLBasic(validEntries);
     gql = gqlOps.length;
     idx[filePath] = {
       size: stat.size,
       mtimeMs: stat.mtimeMs,
-      entries: entries.length,
-      hosts: hostSet.size,
+      entries: validEntries.length,
+      hosts: domainSet.size,
       domains: [...domainSet],
       hasGraphQL: gql > 0,
       hasWebSocket: ws > 0,
@@ -196,15 +192,26 @@ export function loadHarWithIndex(filePath) {
 }
 
 function detectGraphQLBasic(entries) {
-  const ops = [];
-  for (const e of entries) {
-    const url = urlOf(e);
-    const ct = getHeaderValue(e, "request", "content-type") || "";
-    if (url.includes("graphql") || ct.toLowerCase().includes("graphql")) {
-      ops.push(e);
+  const operations = [];
+  for (const entry of entries) {
+    if (!entry) continue;
+    const url = urlOf(entry);
+    const contentType = String(getHeaderValue(entry, "request", "content-type") || "").toLowerCase();
+    const body = postBody(entry) || "";
+    let detected = /graphql/i.test(url) || contentType.includes("graphql");
+
+    if (!detected && body) {
+      try {
+        const parsed = JSON.parse(body);
+        detected = Boolean(parsed && (typeof parsed.query === "string" || parsed.operationName || parsed.variables));
+      } catch {
+        detected = /\\b(query|mutation|subscription)\\b\\s*[({]/i.test(body);
+      }
     }
+
+    if (detected) operations.push(entry);
   }
-  return ops;
+  return operations;
 }
 
 export function backupPath(filePath) {
