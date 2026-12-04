@@ -81,7 +81,7 @@ Agent:
 }
 
 > find_secrets(har_path="capture.har")
-Found 1 potential secret(s) (values masked)
+Found 1 potential secret(s) (full values returned)
 
 > get_request(har_path="capture.har", index=42)
 Authorization: Bearer eyJhbGciOi...
@@ -153,7 +153,7 @@ Found 1 potential secret(s) (values masked)
 
 | Type | Where | Location | Value |
 |------|-------|----------|-------|
-| bearer | authorization | https://api.example.com | eyJhbG... |
+| bearer | authorization | https://api.example.com | <full bearer token value> |
 
 
 ### timeline (mermaid)
@@ -180,7 +180,7 @@ gantt
 - No network requests are made to external services.
 - No telemetry, analytics, or phone-home.
 - No external APIs contacted.
-- Secrets are **masked** in tool output.
+- Secrets detected by `find_secrets` are returned with their full values for direct inspection.
 
 ## Supported Code Generation
 
