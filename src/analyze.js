@@ -47,6 +47,7 @@ function normalizePath(path) {
 export function extractEndpoints(data) {
   const map = new Map();
   for (const entry of getEntries(data)) {
+    if (!entry) continue;
     const domain = domainOf(urlOf(entry));
     const basePath = normalizePath(pathOf(urlOf(entry)));
     const key = `${methodOf(entry)} ${domain} ${basePath}`;
@@ -85,6 +86,7 @@ export function detectGraphQL(data) {
   const entries = getEntries(data);
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
+    if (!entry) continue;
     const url = urlOf(entry);
     const ct = (getHeaderValue(entry, "request", "content-type") || "").toLowerCase();
     const body = postBody(entry);
@@ -148,14 +150,14 @@ const SECRET_PATTERNS = [
   { name: "Google API Key", re: /\b(AIza[0-9A-Za-z_-]{35})\b/g },
   { name: "GitHub Token", re: /\b(gh[pousr]_[0-9A-Za-z]{36,})\b/g },
   { name: "Slack Token", re: /\b(xox[baprs]-[0-9A-Za-z-]{10,})\b/g },
-  { name: "Private Key", re: /-----BEGIN (?:RSA|EC|OPENSSH|PGP)? ?PRIVATE KEY-----/g },
+  { name: "Private Key", re: /-----BEGIN ((?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?)-----[\\s\\S]*?-----END \\1-----/g },
   { name: "OAuth/Access Token", re: /(?:oauth|access)[_-]?token\s*[:=]\s*['"]?([A-Za-z0-9._-]{12,})/gi, group: 1 },
   { name: "CSRF Token", re: /csrf[_-]?token\s*[:=]\s*['"]?([A-Za-z0-9._-]{8,})/gi, group: 1 },
   { name: "API Key", re: /(?:api[_-]?key|client[_-]?secret|x[-_]?auth[-_]?token)\s*[:=]\s*['"]?([A-Za-z0-9._-]{12,})/gi, group: 1 },
   { name: "Generic Secret", re: /(?:secret|token|password|passwd)\s*[:=]\s*['"]?([A-Za-z0-9._-]{12,})/gi, group: 1 },
 ];
 
-const SENSITIVE_HEADER = /^(authorization|proxy-authorization|x-api-key|x-access-token|x-auth-token|x-csrf-token|x-xsrf-token|csrf-token|cookie|set-cookie)$/i;
+const SENSITIVE_HEADER = /^(authorization|proxy-authorization|api-key|apikey|x-api-key|x-api-token|x-access-token|x-auth-token|x-authentication-token|x-session-token|x-secret-key|x-csrf-token|x-xsrf-token|csrf-token|cookie|set-cookie)$/i;
 const SENSITIVE_COOKIE = /^(session|sess|token|auth|access[_-]?token|csrf|xsrf|jwt|sid)$/i;
 
 function scanText(text, where, location, secrets) {
@@ -182,6 +184,11 @@ export function findSecrets(data) {
   getEntries(data).forEach((entry, i) => {
     const url = urlOf(entry);
     const loc = `#${i} ${methodOf(entry)} ${url}`;
+    if (!entry) continue;
+    scanText(url, "url", loc, secrets);
+    for (const parameter of entry?.request?.queryString || []) {
+      scanText(`${parameter?.name || ""}=${parameter?.value || ""}`, "query-parameter", `${loc} (${parameter?.name || "unknown"})`, secrets);
+    }
     for (const h of requestHeaders(entry)) {
       const name = String(h.name || "");
       if (SENSITIVE_HEADER.test(name)) {
@@ -208,6 +215,7 @@ export function findSecrets(data) {
 export function groupByDomain(data) {
   const map = new Map();
   for (const entry of getEntries(data)) {
+    if (!entry) continue;
     const domain = domainOf(urlOf(entry)) || "(unknown)";
     if (!map.has(domain)) {
       map.set(domain, {
@@ -502,6 +510,7 @@ export function searchRequests(data, keyword, area = "all", limit = 50, opts = {
 export function getDomains(data) {
   const counter = new Map();
   for (const entry of getEntries(data)) {
+    if (!entry) continue;
     const domain = domainOf(urlOf(entry)) || "(unknown)";
     counter.set(domain, (counter.get(domain) || 0) + 1);
   }
@@ -516,7 +525,7 @@ export function analyzeApi(data, domain) {
   if (!target) return { error: "domain is required" };
   const endpoints = new Map();
   for (const entry of getEntries(data)) {
-    if (domainOf(urlOf(entry)).toLowerCase() !== target) continue;
+    if (!entry || domainOf(urlOf(entry)).toLowerCase() !== target) continue;
     const basePath = normalizePath(pathOf(urlOf(entry)));
     const key = `${methodOf(entry)} ${basePath}`;
     if (!endpoints.has(key)) {
@@ -572,7 +581,7 @@ function tryJson(text) {
 export function groupByHost(data, filter) {
   const counter = new Map();
   for (const entry of getEntries(data)) {
-    if (!matchesFilter(entry, filter)) continue;
+    if (!entry || !matchesFilter(entry, filter)) continue;
     const hp = hostPort(urlOf(entry)) || "(unknown)";
     counter.set(hp, (counter.get(hp) || 0) + 1);
   }
@@ -611,6 +620,7 @@ export function deleteHostRequests(harPath, host) {
 export function findDuplicates(data) {
   const map = new Map();
   getEntries(data).forEach((entry, i) => {
+    if (!entry) return;
     const key = `${methodOf(entry)} ${urlOf(entry)}`;
     if (!map.has(key)) map.set(key, { key, method: methodOf(entry), url: urlOf(entry), count: 0, indices: [] });
     const rec = map.get(key);
