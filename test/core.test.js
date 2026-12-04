@@ -115,7 +115,7 @@ test("findSecrets returns full values from headers, query strings, URLs, and pri
   const entry = makeEntry({
     url: "https://api.example.com/api?api_key=" + apiKey,
     requestHeaders: [{ name: "authorization", value: "Bearer " + token }],
-    requestBody: JSON.stringify({ privateKey }),
+    requestBody: privateKey,
     queryString: [{ name: "api_key", value: apiKey }],
   });
   const secrets = findSecrets(har(entry)).secrets;
