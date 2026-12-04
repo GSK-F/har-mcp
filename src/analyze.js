@@ -241,7 +241,7 @@ const SECURITY_HEADERS = [
 
 export function detectIssues(data) {
   const entries = getEntries(data);
-  const pages = new Map((data?.log?.pages || []).map((page) => [page.id, page]));
+  
   const issues = {
     errors: [],
     redirects: [],
@@ -280,11 +280,7 @@ export function detectIssues(data) {
     } else if (isStatic && /(?:^|,)\s*no-store\b/.test(cacheControl)) {
       issues.cache.push({ request: label, reason: "static asset uses no-store" });
     }
-    const page = pages.get(entry?.pageref);
-    let pageUrl = page?.title || "";
-    if (!/^https?:\/\//i.test(pageUrl)) {
-      pageUrl = getHeaderValue(entry, "request", "referer") || "";
-    }
+    const pageUrl = getHeaderValue(entry, "request", "referer") || getHeaderValue(entry, "request", "origin") || "";
     if (/^https:\/\//i.test(pageUrl) && /^http:\/\//i.test(url)) {
       issues.mixedContent.push({ request: label, page: pageUrl, reason: "HTTP resource requested by an HTTPS page", confidence: "observed" });
     }
