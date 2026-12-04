@@ -79,18 +79,58 @@ export function clearHarCache() {
   harCache.clear();
 }
 
-export function loadHar(filePath) {
+function allowedRoots() {
+  const configured = String(process.env.HAR_ALLOWED_DIRS || "")
+    .split(path.delimiter)
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const roots = configured.length ? configured : [process.cwd()];
+  return [...new Set(roots.map((root) => fs.realpathSync(path.resolve(root))))];
+}
+
+function isWithinDirectory(root, target) {
+  const relative = path.relative(root, target);
+  return relative === "" ||
+    (relative !== ".." &&
+      !relative.startsWith(".." + path.sep) &&
+      !path.isAbsolute(relative));
+}
+
+function assertAllowedPath(target) {
+  const roots = allowedRoots();
+  if (!roots.some((root) => isWithinDirectory(root, target))) {
+    throw new HarError("HAR path is outside the allowed directories. Configure HAR_ALLOWED_DIRS to grant access.");
+  }
+  return target;
+}
+
+export function assertReadableHarPath(filePath) {
   if (typeof filePath !== "string" || !filePath.trim()) {
     throw new HarError("HAR file path is required");
   }
-  const resolvedPath = path.resolve(filePath);
+
+  let realPath;
+  try {
+    realPath = fs.realpathSync(path.resolve(filePath));
+  } catch {
+    throw new HarError("HAR file not found: " + path.resolve(filePath));
+  }
+
   let stat;
   try {
-    stat = fs.statSync(resolvedPath);
+    stat = fs.statSync(realPath);
   } catch {
-    throw new HarError("HAR file not found: " + resolvedPath);
+    throw new HarError("HAR file not found: " + realPath);
   }
-  if (!stat.isFile()) throw new HarError("HAR path is not a file: " + resolvedPath);
+
+  if (!stat.isFile()) throw new HarError("HAR path must reference a regular file");
+  assertAllowedPath(realPath);
+  return realPath;
+}
+
+export function loadHar(filePath) {
+  const resolvedPath = assertReadableHarPath(filePath);
+  const stat = fs.statSync(resolvedPath);
   if (stat.size === 0) throw new HarError("HAR file is empty: " + resolvedPath);
 
   const key = resolvedPath + ":" + stat.size + ":" + stat.mtimeMs;
@@ -129,7 +169,7 @@ export function assertWritableHarPath(filePath) {
   }
   if (stat.isSymbolicLink()) throw new HarError("Refusing to modify a symbolic link");
   if (!stat.isFile()) throw new HarError("HAR path must reference a regular file");
-  return fs.realpathSync(resolvedPath);
+  return assertAllowedPath(fs.realpathSync(resolvedPath));
 }
 
 function schemeOf(url) {
@@ -152,10 +192,11 @@ function isSse(entry) {
 }
 
 export function loadHarWithIndex(filePath) {
-  const data = loadHar(filePath);
-  const stat = fs.statSync(filePath);
+  const resolvedPath = assertReadableHarPath(filePath);
+  const data = loadHar(resolvedPath);
+  const stat = fs.statSync(resolvedPath);
   const idx = loadIndex();
-  const entry = idx[filePath];
+  const entry = idx[resolvedPath];
   const fresh = entry && entry.size === stat.size && entry.mtimeMs === stat.mtimeMs;
   if (!fresh) {
     const entries = getEntries(data);
@@ -180,7 +221,7 @@ export function loadHarWithIndex(filePath) {
       domainSet.add(parsedUrl.host);
     }
     const gql = detectGraphQLBasic(validEntries).length;
-    idx[filePath] = {
+    idx[resolvedPath] = {
       size: stat.size,
       mtimeMs: stat.mtimeMs,
       entries: validEntries.length,
@@ -195,7 +236,7 @@ export function loadHarWithIndex(filePath) {
     };
     saveIndex();
   }
-  return { data, index: idx[filePath] };
+  return { data, index: idx[resolvedPath] };
 }
 
 function detectGraphQLBasic(entries) {
