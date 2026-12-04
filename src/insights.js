@@ -16,7 +16,6 @@ import {
 import {
   extractEndpoints,
   detectGraphQL,
-  extractJsonStructure,
 } from "./analyze.js";
 import { hostPort, mimeClass, codeClass, isWebSocket, isSse } from "./request.js";
 
