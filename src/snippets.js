@@ -106,6 +106,7 @@ function cLibcurl(ctx) {
   const lines = [
     "#include <stdio.h>",
     "#include <curl/curl.h>",
+    "#include <stdlib.h>",
     "",
     "int main(void) {",
     "  CURL *curl = curl_easy_init();",
@@ -120,7 +121,17 @@ function cLibcurl(ctx) {
   lines.push("    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);");
   if (ctx.hasBody) {
     if (ctx.isBinary) {
-      lines.push(`    /* binary body: load bytes from ${BINARY_PATH} and set CURLOPT_POSTFIELDS / CURLOPT_POSTFIELDSIZE */`);
+      lines.push(`    FILE *body_file = fopen(${JSON.stringify(BINARY_PATH)}, "rb");`);
+      lines.push("    if (!body_file) return 1;");
+      lines.push("    fseek(body_file, 0, SEEK_END);");
+      lines.push("    long body_size = ftell(body_file);");
+      lines.push("    rewind(body_file);");
+      lines.push("    char *body = malloc((size_t)body_size);");
+      lines.push("    if (!body || fread(body, 1, (size_t)body_size, body_file) != (size_t)body_size) return 1;");
+      lines.push("    fclose(body_file);");
+      lines.push("    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body);");
+      lines.push("    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)body_size);");
+      lines.push("    free(body);");
     } else {
       lines.push(`    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, ${JSON.stringify(ctx.bodyText)});`);
     }
@@ -230,7 +241,6 @@ function goNative(ctx) {
     '  "fmt"',
     '  "io"',
     '  "net/http"',
-    '  "strings"',
     ")",
     "",
     "func main() {",
@@ -239,9 +249,12 @@ function goNative(ctx) {
   ];
   if (ctx.hasBody) {
     if (ctx.isBinary) {
-      lines.push(`  // binary body: read ${BINARY_PATH} and use bytes.NewReader(...)`);
-      lines.push(`  body := strings.NewReader(${JSON.stringify(BINARY_PLACEHOLDER)})`);
+      lines.splice(6, 0, '  "bytes"', '  "os"');
+      lines.push(`  bodyBytes, err := os.ReadFile(${JSON.stringify(BINARY_PATH)})`);
+      lines.push("  if err != nil { panic(err) }");
+      lines.push("  body := bytes.NewReader(bodyBytes)");
     } else {
+      lines.splice(6, 0, '  "strings"');
       lines.push(`  body := strings.NewReader(${JSON.stringify(ctx.bodyText)})`);
     }
     lines.push("  req, err := http.NewRequest(method, url, body)");
