@@ -1108,7 +1108,7 @@ function jsAxiosMultipart(ctx, target) {
     lines.push("const config = {");
     lines.push(`  method: ${JSON.stringify(ctx.method)},`);
     lines.push(`  url: ${JSON.stringify(ctx.url)},`);
-    lines.push("  headers: { ...data.getHeaders() },");
+    lines.push(`  headers: { ...${JSON.stringify(mpHeadersObj(ctx), null, 2).replace(/\n/g, "\n  ")}, ...data.getHeaders() },`);
     lines.push("  data: data");
     lines.push("};");
   } else {
