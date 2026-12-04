@@ -344,11 +344,7 @@ export function createServer() {
       const data = loadHar(har_path);
       const { count, secrets } = findSecrets(data);
       if (!count) return "No obvious secrets detected.";
-      const rows = secrets.map((s) => [s.type, s.where, s.location, s.value]);
-      return (
-        `Found ${count} potential secret(s) (full values):\n\n` +
-        table(["Type", "Where", "Location", "Value"], rows, [16, 14, 40, 24])
-      );
+      return JSON.stringify({ count, secrets }, null, 2);
     })
   );
 
