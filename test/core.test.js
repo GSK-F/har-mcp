@@ -1,0 +1,126 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { detectIssues, findSecrets, listRequests, searchRequests } from "../src/analyze.js";
+import { compareHar } from "../src/compare.js";
+import { generateOpenApi } from "../src/insights.js";
+
+function entry(url, options = {}) {
+  const {
+    method = "GET",
+    status = 200,
+    requestHeaders = [],
+    responseHeaders = [],
+    requestBody,
+    responseBody,
+  } = options;
+  return {
+    startedDateTime: "2026-12-04T10:00:00.000Z",
+    time: 120,
+    request: {
+      method,
+      url,
+      headers: requestHeaders,
+      ...(requestBody === undefined ? {} : { postData: { text: requestBody } }),
+    },
+    response: {
+      status,
+      statusText: status === 200 ? "OK" : "Error",
+      headers: responseHeaders,
+      content: responseBody === undefined ? {} : { text: responseBody, size: Buffer.byteLength(responseBody) },
+    },
+  };
+}
+
+function har(entries, pages = []) {
+  return { log: { version: "1.2", creator: { name: "test", version: "1" }, pages, entries } };
+}
+
+test("findSecrets returns complete values from headers and URLs", () => {
+  const token = "abcdefghijklmnopqrstuvwxyz012345";
+  const data = har([
+    entry(`https://api.example.com/data?access_token=${token}`, {
+      requestHeaders: [{ name: "Authorization", value: `Bearer ${token}` }],
+    }),
+  ]);
+  const result = findSecrets(data);
+  assert.ok(result.secrets.some((secret) => secret.value === token));
+  assert.ok(result.secrets.every((secret) => !secret.value.includes("…")));
+});
+
+test("listRequests preserves original indices and matches hosts exactly", () => {
+  const data = har([
+    entry("https://static.example.com/a.js"),
+    entry("https://api.example.com/users"),
+    entry("https://api.example.com.evil.test/users"),
+  ]);
+  const result = listRequests(data, { host: "api.example.com", filter: { code: "2xx" } });
+  assert.equal(result.total, 1);
+  assert.equal(result.requests[0].index, 1);
+});
+
+test("searchRequests applies filters, regex and limit", () => {
+  const data = har([
+    entry("https://api.example.com/needle/one", { status: 200 }),
+    entry("https://api.example.com/needle/two", { status: 404 }),
+    entry("https://api.example.com/needle/three", { status: 200 }),
+  ]);
+  const result = searchRequests(data, "needle", "url", 1, { regex: true, filter: { code: "2xx" } });
+  assert.equal(result.count, 1);
+  assert.equal(result.matches[0].index, 0);
+});
+
+test("detectIssues only reports mixed content with HTTPS initiator evidence", () => {
+  const data = har([
+    entry("http://cdn.example.com/app.js", {
+      requestHeaders: [{ name: "Referer", value: "https://www.example.com/" }],
+    }),
+    entry("http://legacy.example.com/app.js"),
+  ]);
+  const result = detectIssues(data);
+  assert.equal(result.issues.mixedContent.length, 1);
+  assert.match(result.issues.mixedContent[0].page, /^https:/);
+});
+
+test("compareHar counts failed requests and compares header values", () => {
+  const before = har([
+    entry("https://api.example.com/items", {
+      status: 500,
+      responseHeaders: [{ name: "x-version", value: "1" }],
+    }),
+    entry("https://api.example.com/items", {
+      status: 503,
+      responseHeaders: [{ name: "x-version", value: "1" }],
+    }),
+  ]);
+  const after = har([
+    entry("https://api.example.com/items", {
+      status: 200,
+      responseHeaders: [{ name: "x-version", value: "2" }],
+    }),
+  ]);
+  const result = compareHar(before, after);
+  assert.equal(result.changedEndpoints.length, 1);
+  assert.equal(result.changedEndpoints[0].before.errors, 2);
+  assert.equal(result.changedEndpoints[0].after.errors, 0);
+  assert.equal(result.changedEndpoints[0].responseHeadersChanged, true);
+});
+
+test("generateOpenApi preserves scheme and derives parameters and schemas", () => {
+  const data = har([
+    entry("https://api.example.com/users/42?expand=roles", {
+      method: "POST",
+      requestHeaders: [{ name: "Content-Type", value: "application/json" }],
+      requestBody: JSON.stringify({ active: true, count: 3 }),
+      responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+      responseBody: JSON.stringify({ id: 42, active: true }),
+    }),
+  ]);
+  const spec = generateOpenApi(data);
+  const operation = spec.paths["/users/{id1}"].post;
+  assert.equal(spec.openapi, "3.1.0");
+  assert.equal(operation.servers[0].url, "https://api.example.com");
+  assert.ok(operation.parameters.some((parameter) => parameter.name === "id1" && parameter.required));
+  assert.ok(operation.parameters.some((parameter) => parameter.name === "expand" && !parameter.required));
+  assert.equal(operation.requestBody.content["application/json"].schema.properties.active.type, "boolean");
+  assert.equal(operation.responses["200"].content["application/json"].schema.properties.id.type, "integer");
+});
