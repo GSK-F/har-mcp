@@ -28,13 +28,13 @@ function fmtRel(ms) {
 
 export function timeline(data, opts = {}) {
   const { host, limit = 50, mermaid = false } = opts;
-  let entries = getEntries(data);
+  let entries = getEntries(data).map((entry, index) => ({ entry, index })).filter(({ entry }) => Boolean(entry));
   if (host) {
     const n = String(host).toLowerCase();
-    entries = entries.filter((entry) => matchesHost(urlOf(entry), n));
+    entries = entries.filter(({ entry }) => matchesHost(urlOf(entry), n));
   }
   const parsed = entries
-    .map((entry, i) => ({ i, entry, t: Date.parse(startedDateTime(entry)) }))
+    .map(({ entry, index }) => ({ i: index, entry, t: Date.parse(startedDateTime(entry)) }))
     .filter((p) => !isNaN(p.t))
     .sort((a, b) => a.t - b.t);
   const base = parsed.length ? parsed[0].t : 0;
@@ -68,22 +68,22 @@ export function timeline(data, opts = {}) {
 }
 
 export function dependencyTree(data, host) {
-  let entries = getEntries(data);
+  let entries = getEntries(data).map((entry, index) => ({ entry, index })).filter(({ entry }) => Boolean(entry));
   if (host) {
     const n = String(host).toLowerCase();
-    entries = entries.filter((entry) => matchesHost(urlOf(entry), n));
+    entries = entries.filter(({ entry }) => matchesHost(urlOf(entry), n));
   }
   const nodes = new Map();
   const byUrl = new Map();
-  entries.forEach((entry, i) => {
-    nodes.set(i, {
-      i,
+  entries.forEach(({ entry, index }) => {
+    nodes.set(index, {
+      i: index,
       method: methodOf(entry),
       url: urlOf(entry),
       referer: getHeaderValue(entry, "request", "referer"),
       host: hostPort(urlOf(entry)),
     });
-    byUrl.set(urlOf(entry), i);
+    byUrl.set(urlOf(entry), index);
   });
   const children = new Map();
   const roots = [];
@@ -367,7 +367,7 @@ export function generateOpenApi(data) {
 
 
 export function describeHar(data) {
-  const entries = getEntries(data);
+  const entries = getEntries(data).filter(Boolean);
   const total = entries.length;
   const { total: endpoints } = extractEndpoints(data);
   const { total: domains } = (() => {
