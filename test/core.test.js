@@ -202,6 +202,8 @@ test("JavaScript multipart generators read file contents instead of appending pa
   assert.match(browserCode, /document\.querySelector\("input\[type=file\]"\)\.files\[0\]/);
   assert.match(nodeCode, /fs\.readFileSync/);
   assert.doesNotMatch(browserCode, /form\.append\("avatar", "\/tmp\/avatar\.png"/);
+  assert.match(axiosCode, /document\.querySelector/);
+  assert.match(nodeAxiosCode, /fs\.createReadStream/);
 });
 
 test("findSecrets returns complete PEM private-key blocks", () => {
@@ -241,6 +243,6 @@ test("generated request snippets contain no comment lines", () => {
     ["php", "curl"],
   ]) {
     const code = generateCode(data, 0, language, framework);
-    assert.doesNotMatch(code, /^\\s*(?:\\/\\/|\\/\\*|\\*\\/|#\\s)/m);
+    assert.doesNotMatch(code, /^\s*(?:\/\/|\/\*|\*\/|#\s)/m);
   }
 });
