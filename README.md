@@ -2,14 +2,14 @@
 
 **Professional MCP server for HAR (HTTP Archive) network captures.**
 
-Fast • Safe • AI-first • Zero configuration
+Fast • Safe • Agent-ready • Zero configuration
 
 Point an AI agent at a `.har` file and let it extract endpoints, detect GraphQL, hunt leaked secrets, group traffic by domain, surface web issues, export cURL/Postman, compare captures, and generate reports.
 
 ## Features
 
 - ⚡ Fast cached HAR loading
-- 🤖 AI-first MCP tools
+- 🤖 Agent-oriented MCP tools
 - 🔍 API & GraphQL discovery
 - 🔐 Secret detection
 - 📊 Timeline & dependency analysis
@@ -19,11 +19,13 @@ Point an AI agent at a `.har` file and let it extract endpoints, detect GraphQL,
 
 ## Install
 
-```bash
-# via npx (no install)
-npx har-mcp
+Run directly with `npx` or install globally:
 
-# or globally
+```bash
+npx har-mcp
+```
+
+```bash
 npm install -g har-mcp
 har-mcp
 ```
@@ -64,7 +66,7 @@ Supports standard HAR 1.2 exports from:
 | Postman export | ✅ |
 | Code generation | ✅ |
 | MCP native | ✅ |
-| AI optimized | ✅ |
+| Agent-friendly | ✅ |
 
 ## Example
 
@@ -81,7 +83,12 @@ Agent:
 }
 
 > find_secrets(har_path="capture.har")
-Found 1 potential secret(s) (values masked)
+{
+  "count": 1,
+  "secrets": [
+    { "type": "Bearer Token", "where": "request-header", "value": "captured-token-value" }
+  ]
+}
 
 > get_request(har_path="capture.har", index=42)
 Authorization: Bearer eyJhbGciOi...
@@ -93,9 +100,9 @@ curl -X GET https://api.example.com/...
 ## How It Works
 
 1. **Agent-driven analysis** — MCP clients (Claude Desktop, Cursor, VS Code, Kilo) call tools over stdio.
-2. **Fast file access** — HAR files are cached in memory by `path + size + mtimeMs`. A persistent index in `~/.cache/har/index.json` stores precomputed workspace stats.
+2. **Fast file access** — HAR files are cached in memory by canonical path, size, and modification time. A persistent index in `~/.cache/har/index.json` stores precomputed workspace stats.
 3. **Smart tool routing** — `recommend_tool(goal)` and `help(tool)` guide agents to the right workflow.
-4. **Safe mutations** — destructive tools (`delete_host_requests`, `delete_request`) write `.bak` backups to `~/.cache/har/backups/` before modifying files.
+4. **Safe mutations** — destructive tools (`delete_host_requests`, `delete_request`) write unique, atomic backups to `~/.cache/har/backups/` before modifying files.
 
 ## Capabilities
 
@@ -149,11 +156,17 @@ Detected 3 GraphQL operation(s)
 ### find_secrets
 
 
-Found 1 potential secret(s) (values masked)
-
-| Type | Where | Location | Value |
-|------|-------|----------|-------|
-| bearer | authorization | https://api.example.com | eyJhbG... |
+{
+  "count": 1,
+  "secrets": [
+    {
+      "type": "Bearer Token",
+      "where": "request-header",
+      "location": "#42 GET https://api.example.com",
+      "value": "captured-token-value"
+    }
+  ]
+}
 
 
 ### timeline (mermaid)
@@ -180,7 +193,7 @@ gantt
 - No network requests are made to external services.
 - No telemetry, analytics, or phone-home.
 - No external APIs contacted.
-- Secrets are **masked** in tool output.
+- Secret values are returned exactly as captured; treat HAR files and analysis output as sensitive data.
 
 ## Supported Code Generation
 
@@ -279,6 +292,10 @@ Add to your MCP settings:
   - `snippets.js` — code generation (11 languages, ~15 frameworks)
   - `compare.js` — HAR diffing
   - `insights.js` — timeline, dependency tree, OpenAPI, describe
+
+## File Access
+
+HAR files must be inside the process working directory or the operating system temporary directory by default. Additional directories can be permitted with the `HAR_ALLOWED_DIRS` environment variable, using the platform path separator between directories.
 
 ## Cache / Work Directory
 
@@ -384,7 +401,7 @@ No. Only `delete_request` and `delete_host_requests` modify files, and they auto
 
 **Where are backups stored?**
 
-`~/.cache/har/backups/` by default. The original `.har` file is never overwritten without a backup.
+`~/.cache/har/backups/` by default. The original `.har` file is never overwritten without a backup. Backup filenames include a timestamp and unique identifier.
 
 **Is my data sent anywhere?**
 

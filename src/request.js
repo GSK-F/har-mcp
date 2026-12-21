@@ -52,13 +52,14 @@ export function normalizeHttpVersion(httpVersion) {
 export function mimeClass(ct) {
   const c = (ct || "").toLowerCase();
   if (c.includes("json")) return "json";
+  if (c.includes("application/x-www-form-urlencoded") || c.includes("multipart/form-data")) return "text";
   if (c.includes("xml")) return "xml";
   if (c.includes("html")) return "html";
   if (c.includes("javascript") || c.includes("ecmascript") || c.includes("x-js")) return "js";
   if (/^image\//.test(c)) return "image";
   if (/^audio\//.test(c) || /^video\//.test(c)) return "media";
   if (/octet-stream|application\/pdf|application\/zip|application\/gzip|application\/x-protobuf/.test(c)) return "binary";
-  if (c.startsWith("text/") || c.includes("plain")) return "text";
+  if (c.startsWith("text/") || c.includes("plain") || c.includes("application/x-www-form-urlencoded") || c.includes("multipart/form-data")) return "text";
   if (!c) return "unknown";
   return "binary";
 }
@@ -262,15 +263,13 @@ export function buildBody(entry, side) {
   if (side === "request" && /multipart\/form-data/i.test(ct || "")) return "<multipart form-data>";
   if (ct && ct.toLowerCase().includes("json")) {
     try {
-      const pretty = JSON.stringify(JSON.parse(body), null, 2);
-      return pretty.length > 20000 ? pretty.slice(0, 20000) + "\n...[truncated]" : pretty;
+      return JSON.stringify(JSON.parse(body), null, 2);
     } catch {
-      /* fall through */
+      return body;
     }
   }
-  return body.length > 20000 ? body.slice(0, 20000) + "\n...[truncated]" : body;
+  return body;
 }
-
 export function summaryOf(entry, index) {
   return {
     index,

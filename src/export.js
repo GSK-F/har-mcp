@@ -23,6 +23,17 @@ function safeHeaders(entry) {
   return out;
 }
 
+function pythonLiteral(value) {
+  if (value === null) return "None";
+  if (value === true) return "True";
+  if (value === false) return "False";
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "None";
+  if (Array.isArray(value)) return `[${value.map(pythonLiteral).join(", ")}]`;
+  if (typeof value === "object") return `{${Object.entries(value).map(([key, item]) => `${JSON.stringify(key)}: ${pythonLiteral(item)}`).join(", ")}}`;
+  return "None";
+}
+
 function parseJson(text) {
   if (text == null) return undefined;
   try {
@@ -54,10 +65,10 @@ export function generateCode(data, index, language = "python", framework = "requ
       const ind = "    ";
       lines.push(`${ind}method = ${JSON.stringify(method)}`);
       lines.push(`${ind}url = ${JSON.stringify(url)}`);
-      if (Object.keys(headers).length) lines.push(`${ind}headers = ${JSON.stringify(headers)}`);
+      if (Object.keys(headers).length) lines.push(`${ind}headers = ${pythonLiteral(headers)}`);
       let payload = "";
       if (reqJson !== undefined) {
-        lines.push(`${ind}payload = ${JSON.stringify(reqJson)}`);
+        lines.push(`${ind}payload = ${pythonLiteral(reqJson)}`);
         payload = ", json=payload";
       } else if (reqText != null) {
         lines.push(`${ind}payload = ${JSON.stringify(reqText)}`);
@@ -75,10 +86,10 @@ export function generateCode(data, index, language = "python", framework = "requ
       lines.push("import requests", "");
       lines.push(`method = ${JSON.stringify(method)}`);
       lines.push(`url = ${JSON.stringify(url)}`);
-      if (Object.keys(headers).length) lines.push(`headers = ${JSON.stringify(headers)}`);
+      if (Object.keys(headers).length) lines.push(`headers = ${pythonLiteral(headers)}`);
       let payload = "";
       if (reqJson !== undefined) {
-        lines.push(`payload = ${JSON.stringify(reqJson)}`);
+        lines.push(`payload = ${pythonLiteral(reqJson)}`);
         payload = ", json=payload";
       } else if (reqText != null) {
         lines.push(`payload = ${JSON.stringify(reqText)}`);
@@ -247,14 +258,10 @@ function renderMarkdown(c) {
   }
 
   if (c.secrets.count) {
-    lines.push("## Potential Secrets");
-    lines.push("");
-    lines.push("| Type | Where | Location | Value (masked) |");
-    lines.push("| --- | --- | --- | --- |");
-    for (const s of c.secrets.secrets.slice(0, 25)) {
-      lines.push(`| ${s.type} | ${s.where} | ${s.location} | ${s.value} |`);
-    }
-    lines.push("");
+    lines.push("## Potential Secrets", "");
+    lines.push("```json");
+    lines.push(JSON.stringify(c.secrets, null, 2));
+    lines.push("```", "");
   }
 
   lines.push("## Issues");
@@ -273,9 +280,9 @@ function renderMarkdown(c) {
   lines.push("");
   const firstEndpoint = c.endpoints.apiEndpoints[0];
   if (firstEndpoint) {
-    const sampleUrl = `https://${firstEndpoint.domain}${firstEndpoint.path}`;
+    const sampleUrl = firstEndpoint.sampleUrl;
     lines.push("```bash");
-    lines.push(shellQuote(`curl -X ${firstEndpoint.method} ${sampleUrl}`));
+    lines.push(`curl -X ${shellQuote(firstEndpoint.method)} ${shellQuote(sampleUrl)}`);
     lines.push("```");
     lines.push("");
   }
@@ -314,9 +321,7 @@ ${rows(c.domains.groups.slice(0, 50), (g) => `<tr><td>${esc(g.domain)}</td><td>$
 ${rows(c.graphql.operations.slice(0, 50), (o) => `<tr><td>${esc(o.operationName || "(anonymous)")}</td><td>${esc(o.operationType || "?")}</td><td>${o.status}</td><td>${o.errors ? o.errors.length : 0}</td></tr>`)}
 </table>
 <h2>Secrets</h2>
-<table><tr><th>Type</th><th>Where</th><th>Location</th><th>Value</th></tr>
-${rows(c.secrets.secrets.slice(0, 50), (s) => `<tr><td>${esc(s.type)}</td><td>${esc(s.where)}</td><td>${esc(s.location)}</td><td>${esc(s.value)}</td></tr>`)}
-</table>
+<pre><code>${esc(JSON.stringify(c.secrets, null, 2))}</code></pre>
 <h2>Issues</h2>
 <ul>
 <li>HTTP errors: ${c.issues.issues.errors.length}</li>
