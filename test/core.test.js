@@ -8,6 +8,8 @@ import { compareHar } from "../src/compare.js";
 import { generateOpenApi } from "../src/insights.js";
 import { loadHar, loadHarWithIndex } from "../src/har.js";
 import { generateCode } from "../src/snippets.js";
+import { generateReport } from "../src/export.js";
+import { buildBody } from "../src/request.js";
 
 function entry(url, options = {}) {
   const {
@@ -200,4 +202,45 @@ test("JavaScript multipart generators read file contents instead of appending pa
   assert.match(browserCode, /document\.querySelector\("input\[type=file\]"\)\.files\[0\]/);
   assert.match(nodeCode, /fs\.readFileSync/);
   assert.doesNotMatch(browserCode, /form\.append\("avatar", "\/tmp\/avatar\.png"/);
+});
+
+test("findSecrets returns complete PEM private-key blocks", () => {
+  const privateKey = "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\\n-----END PRIVATE KEY-----";
+  const data = har([entry("https://api.example.com/key", { requestBody: privateKey })]);
+  const result = findSecrets(data);
+  assert.equal(result.secrets.find((secret) => secret.type === "Private Key")?.value, privateKey);
+});
+
+test("Markdown and HTML reports include every complete secret value", () => {
+  const values = Array.from({ length: 60 }, (_, i) => `secret_value_${String(i).padStart(3, "0")}_abcdefghijklmnopqrstuvwxyz`);
+  const data = har([entry("https://api.example.com/secrets", {
+    method: "POST",
+    requestBody: values.map((value) => `token=${value}`).join("&"),
+  })]);
+  const markdown = generateReport(data, "markdown");
+  const html = generateReport(data, "html");
+  assert.ok(markdown.includes(values[0]));
+  assert.ok(markdown.includes(values.at(-1)));
+  assert.ok(html.includes(values[0]));
+  assert.ok(html.includes(values.at(-1)));
+});
+
+test("buildBody returns complete bodies without truncation", () => {
+  const body = "x".repeat(25000);
+  const data = har([entry("https://api.example.com/large", { requestBody: body })]);
+  assert.equal(buildBody(data.log.entries[0], "request"), body);
+});
+
+test("generated request snippets contain no comment lines", () => {
+  const data = har([entry("https://api.example.com/request", { method: "POST", requestBody: "payload" })]);
+  for (const [language, framework] of [
+    ["javascript", "xhr"],
+    ["javascript", "jquery"],
+    ["nodejs", "fetch"],
+    ["nodejs", "native"],
+    ["php", "curl"],
+  ]) {
+    const code = generateCode(data, 0, language, framework);
+    assert.doesNotMatch(code, /^\\s*(?:\\/\\/|\\/\\*|\\*\\/|#\\s)/m);
+  }
 });
