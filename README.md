@@ -2,14 +2,14 @@
 
 **Professional MCP server for HAR (HTTP Archive) network captures.**
 
-Fast • Safe • AI-first • Zero configuration
+Fast • Safe • Agent-ready • Zero configuration
 
 Point an AI agent at a `.har` file and let it extract endpoints, detect GraphQL, hunt leaked secrets, group traffic by domain, surface web issues, export cURL/Postman, compare captures, and generate reports.
 
 ## Features
 
 - ⚡ Fast cached HAR loading
-- 🤖 AI-first MCP tools
+- 🤖 Agent-oriented MCP tools
 - 🔍 API & GraphQL discovery
 - 🔐 Secret detection
 - 📊 Timeline & dependency analysis
@@ -19,11 +19,13 @@ Point an AI agent at a `.har` file and let it extract endpoints, detect GraphQL,
 
 ## Install
 
-```bash
-# via npx (no install)
-npx har-mcp
+Run directly with `npx` or install globally:
 
-# or globally
+```bash
+npx har-mcp
+```
+
+```bash
 npm install -g har-mcp
 har-mcp
 ```
@@ -64,7 +66,7 @@ Supports standard HAR 1.2 exports from:
 | Postman export | ✅ |
 | Code generation | ✅ |
 | MCP native | ✅ |
-| AI optimized | ✅ |
+| Agent-friendly | ✅ |
 
 ## Example
 
