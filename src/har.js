@@ -159,12 +159,16 @@ export function loadHarWithIndex(filePath) {
       totalDuration += durationMs(e);
       const sd = startedDateTime(e);
       if (sd && (!firstStart || sd < firstStart)) firstStart = sd;
+      let parsedUrl;
       try {
-        domainSet.add(new URL(urlOf(e)).hostname);
-      } catch { /* ignore */ }
-      try {
-        hostSet.add(new URL(urlOf(e)).host);
-      } catch { /* ignore */ }
+        parsedUrl = new URL(urlOf(e));
+      } catch {
+        parsedUrl = null;
+      }
+      if (parsedUrl) {
+        domainSet.add(parsedUrl.hostname);
+        hostSet.add(parsedUrl.host);
+      }
     }
     const gqlOps = detectGraphQLBasic(entries);
     gql = gqlOps.length;
