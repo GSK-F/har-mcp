@@ -446,7 +446,7 @@ function jsAxios(ctx, target) {
   return lines.join("\n");
 }
 
-function jsFetch(ctx, target) {
+function jsFetch(ctx, _target) {
   const lines = [];
 
   lines.push(`const url = ${JSON.stringify(ctx.url)};`);
