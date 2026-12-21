@@ -448,7 +448,7 @@ function jsAxios(ctx, target) {
 
 function jsFetch(ctx, target) {
   const lines = [];
-  if (target === "nodejs") lines.push("// Node.js 18+ global fetch");
+
   lines.push(`const url = ${JSON.stringify(ctx.url)};`);
   lines.push(`const options = {`);
   lines.push(`  method: ${JSON.stringify(ctx.method)},`);
@@ -466,7 +466,7 @@ function jsFetch(ctx, target) {
 }
 
 function jsJquery(ctx) {
-  const lines = ["// Browser (jQuery)", `$.ajax({`];
+  const lines = [`$.ajax({`];
   lines.push(`  url: ${JSON.stringify(ctx.url)},`);
   lines.push(`  method: ${JSON.stringify(ctx.method)},`);
   lines.push(`  headers: ${JSON.stringify(ctx.headers, null, 2).replace(/\n/g, "\n  ")},`);
@@ -481,7 +481,7 @@ function jsJquery(ctx) {
 }
 
 function jsXhr(ctx) {
-  const lines = ["// Browser (XMLHttpRequest)"];
+  const lines = [];
   lines.push("const xhr = new XMLHttpRequest();");
   lines.push(`xhr.open(${JSON.stringify(ctx.method)}, ${JSON.stringify(ctx.url)});`);
   for (const [n, v] of Object.entries(ctx.headers)) {
@@ -517,8 +517,8 @@ function nodeNative(ctx) {
   ];
   if (ctx.hasBody) {
     if (ctx.isBinary) {
-      lines.push(`// binary body: use fs.createReadStream(${JSON.stringify(BINARY_PATH)}) and req.write/pipe`);
-      lines.push(`req.write(${JSON.stringify(BINARY_PLACEHOLDER)});`);
+      lines.push("const fs = require('fs');");
+      lines.push(`req.write(fs.readFileSync(${JSON.stringify(BINARY_PATH)}));`);
     } else {
       lines.push(`req.write(${JSON.stringify(ctx.bodyText)});`);
     }
@@ -566,7 +566,7 @@ function phpCurl(ctx) {
   lines.push(`curl_setopt($ch, CURLOPT_HTTPHEADER, [${headerArr.map((h) => "\n  " + h).join(",")}\n]);`);
   if (ctx.hasBody) {
     if (ctx.isBinary) {
-      lines.push(`// binary body: curl_setopt($ch, CURLOPT_POSTFIELDS, file_get_contents(${phpStr(BINARY_PATH)}));`);
+      lines.push(`curl_setopt($ch, CURLOPT_POSTFIELDS, file_get_contents(${phpStr(BINARY_PATH)}));`);
     } else {
       lines.push(`curl_setopt($ch, CURLOPT_POSTFIELDS, ${phpStr(ctx.bodyText)});`);
     }
