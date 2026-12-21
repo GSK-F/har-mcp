@@ -263,15 +263,13 @@ export function buildBody(entry, side) {
   if (side === "request" && /multipart\/form-data/i.test(ct || "")) return "<multipart form-data>";
   if (ct && ct.toLowerCase().includes("json")) {
     try {
-      const pretty = JSON.stringify(JSON.parse(body), null, 2);
-      return pretty.length > 20000 ? pretty.slice(0, 20000) + "\n...[truncated]" : pretty;
+      return JSON.stringify(JSON.parse(body), null, 2);
     } catch {
-      /* fall through */
+      return body;
     }
   }
-  return body.length > 20000 ? body.slice(0, 20000) + "\n...[truncated]" : body;
+  return body;
 }
-
 export function summaryOf(entry, index) {
   return {
     index,
