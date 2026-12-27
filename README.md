@@ -2,14 +2,14 @@
 
 **Professional MCP server for HAR (HTTP Archive) network captures.**
 
-Fast • Safe • Agent-ready • Zero configuration
+Fast • Safe • AI-first • Zero configuration
 
 Point an AI agent at a `.har` file and let it extract endpoints, detect GraphQL, hunt leaked secrets, group traffic by domain, surface web issues, export cURL/Postman, compare captures, and generate reports.
 
 ## Features
 
 - ⚡ Fast cached HAR loading
-- 🤖 Agent-oriented MCP tools
+- 🤖 AI-first MCP tools
 - 🔍 API & GraphQL discovery
 - 🔐 Secret detection
 - 📊 Timeline & dependency analysis
@@ -19,13 +19,11 @@ Point an AI agent at a `.har` file and let it extract endpoints, detect GraphQL,
 
 ## Install
 
-Run directly with `npx` or install globally:
-
 ```bash
+# via npx (no install)
 npx har-mcp
-```
 
-```bash
+# or globally
 npm install -g har-mcp
 har-mcp
 ```
@@ -66,7 +64,7 @@ Supports standard HAR 1.2 exports from:
 | Postman export | ✅ |
 | Code generation | ✅ |
 | MCP native | ✅ |
-| Agent-friendly | ✅ |
+| AI optimized | ✅ |
 
 ## Example
 
@@ -83,12 +81,7 @@ Agent:
 }
 
 > find_secrets(har_path="capture.har")
-{
-  "count": 1,
-  "secrets": [
-    { "type": "Bearer Token", "where": "request-header", "value": "captured-token-value" }
-  ]
-}
+Found 1 potential secret(s) (full values returned)
 
 > get_request(har_path="capture.har", index=42)
 Authorization: Bearer eyJhbGciOi...
@@ -100,9 +93,9 @@ curl -X GET https://api.example.com/...
 ## How It Works
 
 1. **Agent-driven analysis** — MCP clients (Claude Desktop, Cursor, VS Code, Kilo) call tools over stdio.
-2. **Fast file access** — HAR files are cached in memory by canonical path, size, and modification time. A persistent index in `~/.cache/har/index.json` stores precomputed workspace stats.
+2. **Fast file access** — HAR files are cached in memory by `path + size + mtimeMs`. A persistent index in `~/.cache/har/index.json` stores precomputed workspace stats.
 3. **Smart tool routing** — `recommend_tool(goal)` and `help(tool)` guide agents to the right workflow.
-4. **Safe mutations** — destructive tools (`delete_host_requests`, `delete_request`) write unique, atomic backups to `~/.cache/har/backups/` before modifying files.
+4. **Safe mutations** — destructive tools (`delete_host_requests`, `delete_request`) write `.bak` backups to `~/.cache/har/backups/` before modifying files.
 
 ## Capabilities
 
@@ -136,7 +129,7 @@ The server is designed for language models:
 - **Deterministic output** — same input always returns same output.
 - **Machine-readable** — structured text, JSON, and markdown.
 - **Predictable schema** — Zod-validated arguments and return types.
-- **Token efficient** — compact output with optional truncation.
+- **Structured output** — compact summaries with complete raw values in inspection tools.
 - **Self-documenting** — `help()` and `recommend_tool()` let agents discover capabilities without external docs.
 
 ## Output Examples
@@ -160,10 +153,10 @@ Detected 3 GraphQL operation(s)
   "count": 1,
   "secrets": [
     {
-      "type": "Bearer Token",
+      "type": "bearer",
       "where": "request-header",
-      "location": "#42 GET https://api.example.com",
-      "value": "captured-token-value"
+      "location": "https://api.example.com",
+      "value": "<full bearer token value>"
     }
   ]
 }
@@ -193,7 +186,7 @@ gantt
 - No network requests are made to external services.
 - No telemetry, analytics, or phone-home.
 - No external APIs contacted.
-- Secret values are returned exactly as captured; treat HAR files and analysis output as sensitive data.
+- Secrets detected by `find_secrets` are returned with their full values for direct inspection.
 
 ## Supported Code Generation
 
@@ -293,9 +286,15 @@ Add to your MCP settings:
   - `compare.js` — HAR diffing
   - `insights.js` — timeline, dependency tree, OpenAPI, describe
 
-## File Access
+## HAR file access
 
-HAR files must be inside the process working directory or the operating system temporary directory by default. Additional directories can be permitted with the `HAR_ALLOWED_DIRS` environment variable, using the platform path separator between directories.
+HAR reads and destructive mutations are restricted to configured filesystem roots.
+
+- Default allowed root: the server process working directory.
+- Set `HAR_ALLOWED_DIRS` to additional allowed directories, separated by the platform path delimiter.
+- On Linux, for example: `HAR_ALLOWED_DIRS=/workspace/project:/tmp/har-files`.
+
+Paths are resolved through the filesystem before access checks. Symbolic links are rejected for destructive operations.
 
 ## Cache / Work Directory
 
@@ -401,7 +400,7 @@ No. Only `delete_request` and `delete_host_requests` modify files, and they auto
 
 **Where are backups stored?**
 
-`~/.cache/har/backups/` by default. The original `.har` file is never overwritten without a backup. Backup filenames include a timestamp and unique identifier.
+`~/.cache/har/backups/` by default. The original `.har` file is never overwritten without a backup.
 
 **Is my data sent anywhere?**
 
