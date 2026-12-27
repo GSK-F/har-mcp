@@ -1,5 +1,5 @@
 {
-  "name": "har-mcp",
+  "name": "@sgintokic/har-mcp",
   "version": "1.0.0",
   "description": "A professional MCP server for analyzing HAR (HTTP Archive) capture files: extract endpoints, detect GraphQL, hunt secrets, group by domain, find issues, export cURL/Postman, compare captures, and generate reports.",
   "type": "module",

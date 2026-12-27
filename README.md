@@ -21,10 +21,10 @@ Point an AI agent at a `.har` file and let it extract endpoints, detect GraphQL,
 
 ```bash
 # via npx (no install)
-npx har-mcp
+npx @sgintokic/har-mcp
 
 # or globally
-npm install -g har-mcp
+npm install -g @sgintokic/har-mcp
 har-mcp
 ```
 
@@ -226,7 +226,7 @@ Add to `claude_desktop_config.json`:
   "mcpServers": {
     "har-mcp": {
       "command": "npx",
-      "args": ["har-mcp"]
+      "args": ["@sgintokic/har-mcp"]
     }
   }
 }
@@ -241,7 +241,7 @@ Add to your MCP settings:
   "mcpServers": {
     "har-mcp": {
       "command": "npx",
-      "args": ["har-mcp"]
+      "args": ["@sgintokic/har-mcp"]
     }
   }
 }
@@ -413,7 +413,7 @@ HAR 1.2, as exported by Chrome, Edge, Firefox, and most proxy tools.
 **How do I update?**
 
 ```bash
-npm update -g har-mcp
+npm update -g @sgintokic/har-mcp
 ```
 
 ## License
